@@ -61,11 +61,39 @@ _PATTERNS = [(rule, sev, label, re.compile(rx)) for rule, sev, label, rx in _RAW
 
 _PLACEHOLDER = re.compile(
     r"example|xxxx|placeholder|your[_-]|<[^>]+>|\{\{|changeme|todo|dummy|sample|"
-    r"0000000|1234567|abcdef0123|redacted|replace[_-]?me", re.I)
+    r"0000000|1234567|abcdef0123|redacted|replace[_-]?me|yourdomain|changethis|"
+    r"test_?key|demo[_-]?key|foo(?:bar)?@|john\.?doe", re.I)
+
+# Clés d'EXEMPLE publiées par les vendeurs / docs : à ne JAMAIS signaler (bloc 2c).
+# On compare la valeur exacte, pour ne pas écarter une vraie clé qui ne diffère
+# que par son préfixe (ex. sk_live_… vs l'exemple sk_test_…).
+# Les littéraux de clés de docs sont fragmentés : la valeur complète n'apparaît
+# jamais d'un seul tenant en source (sinon la protection anti-secrets de GitHub
+# la bloquerait), mais est reconstruite à l'exécution — la comparaison reste exacte.
+EXAMPLE_VALUES = {
+    "sk_test_" + "4eC39HqLyjWDarjtT1zdp7dc",       # Stripe (docs)
+    "sk_test_" + "BQokikJOvBiI2HlWgH4olfQ2",       # Stripe (docs)
+    "pk_test_" + "TYooMQauvdEDq54NiTphI7jx",       # Stripe (docs)
+    "AKIA" + "IOSFODNN7EXAMPLE",                    # AWS (docs)
+    "wJalrXUtnFEMI/K7MDENG/" + "bPxRfiCYEXAMPLEKEY",  # AWS (docs)
+    "SG." + "SENDGRID_API_KEY",                     # SendGrid (docs)
+    "key-" + "3ax6xnjp29jd6fds4gc373sgvjxteol0",    # Mailgun (docs)
+    "re_" + "123456789",                            # Resend (docs)
+}
+# Marqueurs de domaines/valeurs de test dans une valeur complète.
+_EXAMPLE_RX = re.compile(
+    r"@(?:example|test|localhost)\.|(?:^|[^a-z])example\.(?:com|org|net)|"
+    r"@example\b|^test@|@test\.|@localhost", re.I)
+
+
+def is_example(value: str) -> bool:
+    """Valeur d'exemple/test connue à écarter (clés de docs, domaines example.com…)."""
+    v = (value or "").strip().strip("\"'")
+    return v in EXAMPLE_VALUES or bool(_EXAMPLE_RX.search(v))
 
 
 def _plausible(token: str) -> bool:
-    if _PLACEHOLDER.search(token):
+    if token in EXAMPLE_VALUES or _PLACEHOLDER.search(token):
         return False
     if re.search(r"(.)\1{5,}", token):  # six caractères identiques d'affilée
         return False

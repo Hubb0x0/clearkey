@@ -15,7 +15,7 @@ import math
 import re
 from collections import Counter
 
-from . import providers
+from . import providers, secretscan
 
 # Formats où une valeur s'écrit sans guillemets (sinon ce serait du code).
 UNQUOTED_SUFFIXES = (".env", ".ini", ".cfg", ".conf", ".properties", ".yml", ".yaml",
@@ -30,8 +30,22 @@ _ASSIGN = re.compile(
         (?: (?P<q>["'])(?P<quoted>[^\s"']{{4,}}|[a-z]{{4}}(?:\ [a-z]{{4}}){{3}})(?P=q)
           | (?P<bare>[^\s"'\#,;]{{4,}}) )""")
 _VAGUE = re.compile(r"(?:.*\.)?(?:auth_?)?(?:pass|password|passwd|pwd|api_?key|api_?secret|token|secret)", re.I)
+# Noms de variable qui « sentent » le mot de passe/secret (ex. EMAIL_HOST_PASSWORD) :
+# on tente alors de rattacher au fournisseur via le contexte voisin.
+_PWISH = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api_?key)$", re.I)
 _CALL = re.compile(r"""\.login\(\s*["'][^"']+["']\s*,\s*["'](?P<pw>[^"']{4,})["']""")
 _URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@\"']+:(?P<pw>[^\s/@\"']+)@", re.I)
+
+# Chaînes de connexion / DSN SMTP : MAILER_DSN (Symfony), EMAIL_URL, SMTP_URL…
+# Couvre les DSN « transport » (sendgrid+api://KEY@default, ses+smtp://…) ET les
+# URL smtp://user:pass@host. Le fournisseur vient du schéma ou de l'hôte.
+_DSN = re.compile(
+    r"""(?ix)\b(?P<key>[\w.-]*(?:mailer_?dsn|email_?url|smtp_?url|mail_?url|mailer_?url|(?<![a-z])dsn))
+        ["']?\s*(?:=>|:=|=|:)\s*["']?
+        (?P<scheme>[a-z][a-z0-9]*(?:\+[a-z0-9]+)?)://(?P<rest>[^\s"'<>]+)""")
+
+# Nom d'utilisateur SMTP Amazon SES = un identifiant de clé IAM (AKIA…).
+_AKIA = re.compile(r"\b(AKIA[0-9A-Z]{16})\b")
 _LOGIN = re.compile(r"""(?ix) (?<![a-z]) (?:login|user_?name|user|identifiant|e?mail|access_key_id|account_?sid|auth_?id)
                         ["']? \s* (?:=>|:=|=|:) \s* ["']?[^\s"']""")
 _PLACEHOLDER = re.compile(r"^(?:\$|<|%|\{\{|!|&|\*+$|x+$|(?:true|false|null|none)$)|\$\{|\{\{", re.I)
@@ -71,18 +85,49 @@ def _match(lines: list[str], i: int, bare: bool):
             return r, t, "high", p
 
     def around():
+        # Préfère un fournisseur SPÉCIFIQUE (SendGrid…) au générique « SMTP » —
+        # sinon un simple « email » sur la ligne courante masquerait l'hôte voisin.
+        generic = None
         for d in range(6):
-            for j in {i - d, i + d}:
+            for j in (i - d, i + d):
                 if 0 <= j < len(lines) and (found := providers.identify(lines[j])):
-                    return found
-        return None
+                    if found[1] not in ("SMTP", "service SMS"):
+                        return found
+                    generic = generic or found
+        return generic
+
+    # SES : nom d'utilisateur SMTP (clé IAM AKIA…) dans un contexte mail/SES.
+    ma = _AKIA.search(line)
+    if ma and not _PLACEHOLDER.search(ma.group(1)) and "EXAMPLE" not in ma.group(1):
+        ctx_ses = re.search(r"(?i)email-smtp| amazonaws|\bses\b|smtp", line) or \
+            (around() or (None,))[0] == "mail"
+        if ctx_ses:
+            return ("SES_SMTP_CREDENTIAL",
+                    "Identifiant SMTP Amazon SES en clair (nom d'utilisateur = clé IAM)",
+                    "high", "Amazon SES")
+
+    # DSN / chaîne de connexion SMTP (Symfony MAILER_DSN, EMAIL_URL, SMTP_URL…).
+    md = _DSN.search(line)
+    if md:
+        rest = md["rest"]
+        userinfo = rest.split("@", 1)[0] if "@" in rest else ""
+        host = rest.split("@", 1)[1] if "@" in rest else rest
+        if userinfo and not _PLACEHOLDER.search(userinfo) and not secretscan.is_example(userinfo):
+            transport = md["scheme"].split("+", 1)[0]
+            service = providers.identify(transport) or providers.identify(host) \
+                or providers.identify(md["scheme"]) or ("mail", "SMTP")
+            r, t, p = _named(service, f"DSN {md['key']} ({md['scheme']}://…)")
+            return r, t, "medium", p
 
     for m in _ASSIGN.finditer(line):
         value = m["quoted"] or (m["bare"] if bare else None)
-        if value and not _PLACEHOLDER.search(value):
+        if value and not _PLACEHOLDER.search(value) and not secretscan.is_example(value):
             service = providers.identify(m["key"])
-            if not service and _VAGUE.fullmatch(m["key"]):
-                service = around()
+            # Nom vague OU générique (« email_host_password » → SMTP) : on tente
+            # d'affiner via le contexte voisin (EMAIL_HOST=smtp.sendgrid.net → SendGrid).
+            if (service is None or service[1] in ("SMTP", "service SMS")) \
+                    and (_VAGUE.fullmatch(m["key"]) or _PWISH.search(m["key"])):
+                service = around() or service
             if service:
                 r, t, p = _named(service, m["key"])
                 return r, t, "medium", p
