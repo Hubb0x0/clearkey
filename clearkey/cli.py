@@ -75,6 +75,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-snapshots", type=int, default=25, help="captures Wayback max par URL")
     p.add_argument("--no-wayback", action="store_true", help="ne pas interroger archive.org")
     p.add_argument("--no-buckets", action="store_true", help="ne pas chercher de buckets cloud")
+    p.add_argument("--bucket-aggressive", action="store_true",
+                   help="élargir la recherche de buckets aux noms génériques (findings moins fiables)")
+    p.add_argument("--bucket-max-requests", type=int, default=60,
+                   help="plafond de requêtes de listing de buckets par URL")
+    p.add_argument("--bucket-max-objects", type=int, default=15,
+                   help="plafond d'objets de bucket récupérés par URL")
     p.add_argument("--no-mutations", action="store_true", help="ne pas décliner les sauvegardes de config")
     p.add_argument("--check-live", action="store_true",
                    help="tester si les clés trouvées sont encore actives (envoie la clé au "
@@ -113,16 +119,20 @@ def main(argv=None) -> int:
                                 "retirez -o et gardez le format table")
         _confirm_ownership(args)
 
+        bucket_kw = dict(bucket_aggressive=args.bucket_aggressive,
+                         bucket_max_requests=args.bucket_max_requests,
+                         bucket_max_objects=args.bucket_max_objects)
         if args.fast:
             opts = Options.fast(max_pages=min(args.max_pages, 5), timeout=args.timeout,
-                                delay=args.delay, workers=args.workers, check_live=args.check_live)
+                                delay=args.delay, workers=args.workers,
+                                check_live=args.check_live, **bucket_kw)
         else:
             opts = Options(deep=True, max_pages=args.max_pages,
                            max_snapshots=0 if args.no_wayback else args.max_snapshots,
                            mutations=not args.no_mutations,
                            do_wayback=not args.no_wayback, do_buckets=not args.no_buckets,
                            timeout=args.timeout, delay=args.delay, workers=args.workers,
-                           check_live=args.check_live)
+                           check_live=args.check_live, **bucket_kw)
 
         print(f"clearkey : audit de {len(targets)} actif(s) — "
               + ("mode rapide" if args.fast else "exhaustif"), file=sys.stderr)

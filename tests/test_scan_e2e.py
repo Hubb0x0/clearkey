@@ -1,4 +1,4 @@
-from clearkey.scan import Options, scan_url
+from clearkey.scan import Options, scan, scan_url
 from tests.conftest import FakeResp, FakeHttp
 
 SECRET = "SG.AbCdEfGh12345678.ZzYyXxWw0011223344556677889900aabbCCddEE"
@@ -42,3 +42,33 @@ def test_fast_mode_skips_heavy_sources():
     assert not any("web.archive.org" in u for u in calls)      # pas de wayback
     assert not any("s3.amazonaws.com" in u for u in calls)     # pas de buckets
     assert not any(u.endswith("/config.php.swp") for u in calls)  # pas de mutations
+
+
+def _multi_route(url, method):
+    # deux hôtes, chacun avec un /.env exposant un identifiant
+    for host in ("a.test", "b.test"):
+        if url.rstrip("/") == f"https://{host}":
+            return FakeResp(body=b"<html></html>", url=f"https://{host}/")
+        if url == f"https://{host}/.env":
+            return FakeResp(body=b"MAIL_PASSWORD=secretAB12\nMAIL_HOST=smtp.sendgrid.net",
+                            ctype="text/plain")
+    return None
+
+
+def test_workers_parallel_gives_correct_deduped_results(monkeypatch):
+    # client NEUF par hôte via la factory (pas d'objet partagé entre threads)
+    monkeypatch.setattr("clearkey.scan.Http", lambda timeout, delay: FakeHttp(_multi_route))
+    opts = Options.fast(workers=4)  # 2 URL, 4 workers > 1
+    findings, errors, _ = scan(["https://a.test/", "https://b.test/"], opts)
+    sources = {f.source for f in findings if f.rule == "EXPOSED_FILE"}
+    assert any("a.test" in s for s in sources) and any("b.test" in s for s in sources)
+    # aucun doublon : chaque (rule, title, source) est unique après dedupe
+    keys = [(f.rule, f.title, f.source) for f in findings]
+    assert len(keys) == len(set(keys))
+
+
+def test_same_url_twice_is_deduped(monkeypatch):
+    monkeypatch.setattr("clearkey.scan.Http", lambda timeout, delay: FakeHttp(_multi_route))
+    once, _, _ = scan(["https://a.test/"], Options.fast(workers=1))
+    twice, _, _ = scan(["https://a.test/", "https://a.test/"], Options.fast(workers=2))
+    assert len(twice) == len(once)  # le même actif deux fois ne double pas les findings

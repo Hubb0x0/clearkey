@@ -27,6 +27,9 @@ class Options:
     mutations: bool = True
     do_wayback: bool = True
     do_buckets: bool = True
+    bucket_aggressive: bool = False
+    bucket_max_requests: int = 60
+    bucket_max_objects: int = 15
     timeout: int = 15
     delay: float = 0.0
     workers: int = 4
@@ -40,19 +43,27 @@ class Options:
         return cls(**base)
 
 
-def scan_url(base_url: str, client: Http, opts: Options,
+def scan_url(base_url: str, client, opts: Options,
              reveal: list | None = None) -> tuple[list[Finding], list[str]]:
+    """Analyse une URL. `client` est soit un objet Http, soit une FACTORY
+    (callable sans argument) qui en fabrique un : chaque hôte reçoit alors son
+    propre client, donc le --delay est appliqué PAR HÔTE et aucun état mutable
+    n'est partagé entre threads."""
+    cli = client() if callable(client) else client
     url = normalize(base_url)
     root = root_of(url)
     findings, errors = [], []
     try:
-        home = client.fetch(url, follow=True)
+        home = cli.fetch(url, follow=True)
     except FetchError as e:
         home = None
         errors.append(f"{url} : page d'accueil injoignable ({e})")
-    ctx = Ctx(root=root, base_url=url, home=home, client=client,
+    ctx = Ctx(root=root, base_url=url, home=home, client=cli,
               deep=opts.deep, max_pages=opts.max_pages, max_snapshots=opts.max_snapshots,
-              mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets)
+              mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets,
+              bucket_aggressive=opts.bucket_aggressive,
+              bucket_max_requests=opts.bucket_max_requests,
+              bucket_max_objects=opts.bucket_max_objects)
     for src in SOURCES:
         try:
             blobs, f, e = src.collect(ctx)
@@ -73,12 +84,15 @@ def scan(urls: list[str], opts: Options,
     Si `reveal` est fourni (liste), les lignes en clair y sont collectées (pour
     --show-secrets) ; la validation --check-live n'a lieu que si opts.check_live.
     Renvoie (findings, erreurs, reveal)."""
-    client = Http(timeout=opts.timeout, delay=opts.delay)
+    # Factory : un client HTTP neuf par hôte (pas d'objet partagé entre threads ;
+    # le --delay cadence chaque hôte indépendamment).
+    def make_client():
+        return Http(timeout=opts.timeout, delay=opts.delay)
     if reveal is None and opts.check_live:
         reveal = []
     findings, errors = [], []
     with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
-        jobs = [(u, pool.submit(scan_url, u, client, opts, reveal)) for u in urls]
+        jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal)) for u in urls]
         for u, fut in jobs:
             try:
                 f, e = fut.result()

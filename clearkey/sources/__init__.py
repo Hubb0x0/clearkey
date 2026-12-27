@@ -31,4 +31,7 @@ class Ctx:
     mutations: bool = True
     do_wayback: bool = True
     do_buckets: bool = True
+    bucket_aggressive: bool = False      # élargir la liste de candidats buckets
+    bucket_max_requests: int = 60        # plafond de requêtes de listing par URL
+    bucket_max_objects: int = 15         # plafond d'objets récupérés par URL
     field_errors: list = field(default_factory=list)
