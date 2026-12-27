@@ -11,6 +11,10 @@ venv/
 .ruff_cache/
 .coverage
 htmlcov/
-*.sarif
-*.html
-report.*
+
+# Rapports générés à la racine uniquement (ancrés : ne doivent PAS masquer de
+# fichier source comme clearkey/report.py).
+/report.html
+/report.json
+/report.sarif
+/report.xml
