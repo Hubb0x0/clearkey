@@ -46,7 +46,7 @@ La confirmation de propriété est demandée (ou `--i-own-these-assets` en CI).
 | `--max-pages N` | pages max crawlées par site |
 | `--max-snapshots N` | captures Wayback max par URL |
 | `--no-wayback` / `--no-buckets` / `--no-mutations` | retirer une source |
-| `--check-live` | vérifie en lecture seule si une clé est active (SendGrid/Mailgun/Stripe/GitHub/Twilio) |
+| `--check-live` | vérifie en lecture seule si une clé est active **et ses droits** (SendGrid/Mailgun/Stripe/GitHub/Twilio/Postmark/Brevo/Mailjet/SparkPost/Mailchimp/AWS SES) |
 | `--show-secrets` | affiche les valeurs à l'écran (refusé avec `-o` ou un format ≠ table) |
 | `--min-confidence {high,medium,low}` | filtre l'affichage par confiance |
 | `--fail-on {critical,high,medium,low,info,none}` | code de sortie 1 pour la CI |
@@ -83,14 +83,25 @@ elle ne s'affiche qu'à l'écran via `--show-secrets`.
 ## Détection
 
 - **Format** (`providers.FORMATS` + `secretscan`) : SendGrid, Brevo, Mailgun,
-  Mailchimp, Resend, MailerSend, Twilio, Telnyx, AWS, compte de service GCP,
-  Stripe, GitHub/GitLab, Slack, npm, Shopify, DigitalOcean, OpenAI, Anthropic,
-  clés privées PEM, JWT…
+  Mailchimp, Resend, MailerSend, SMTP2GO, Twilio, Telnyx, AWS, compte de service
+  GCP, Stripe, GitHub/GitLab, Slack, npm, Shopify, DigitalOcean, OpenAI,
+  Anthropic, clés privées PEM, JWT…
+- **Clés obfusquées** (bloc *recall*) : blobs **base64**, **concaténations** JS
+  (`"SG."+"abc"`), `String.fromCharCode(…)` — décodés puis re-scannés (un format
+  reconnu après décodage reste `high`).
+- **Chaînes de connexion / DSN** : `MAILER_DSN` (Symfony), `EMAIL_URL`,
+  `SMTP_URL`, bloc **Django** (`EMAIL_HOST`/`EMAIL_HOST_USER`/`EMAIL_HOST_PASSWORD`),
+  objet **Nodemailer** (`auth:{user,pass}`) — rattachés au fournisseur via l'hôte.
+- **SES** : nom d'utilisateur SMTP Amazon SES (clé IAM `AKIA…`) en contexte mail.
 - **Nom + contexte voisin** (user/host/port/service autour de la valeur).
-- **Entropie de Shannon** pour les clés sans format fixe (Postmark, SparkPost,
-  Scaleway…), uniquement dans les fichiers de config, près d'un contexte
-  key/secret/token/mail/smtp/sms.
-- Filtrage des gabarits (`<ta-clé>`, `$VAR`, `xxxx`, `true/false`, `…EXAMPLE`).
+- **Entropie de Shannon** pour les clés sans format fixe, uniquement dans les
+  fichiers de config, près d'un contexte key/secret/token/mail/smtp/sms.
+- Filtrage renforcé des gabarits et **clés d'exemple** des docs (`sk_test_…`,
+  `…EXAMPLE`, domaines `example.com`/`test`) → les findings `high` sont fiables.
+
+Les fournisseurs e-mail/SMS et les motifs `FORMATS` sont **pilotés par données**
+dans [`clearkey/data/providers.json`](clearkey/data/providers.json) : ajouter un
+fournisseur = éditer ce JSON (repli intégré si le fichier manque).
 
 ## Sûreté
 

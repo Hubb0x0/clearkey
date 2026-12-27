@@ -13,7 +13,7 @@ _COUNTS_ORDER = SEVERITIES
 def _as_dict(f: Finding) -> dict:
     return {"rule": f.rule, "severity": f.severity, "confidence": f.confidence,
             "category": f.category, "title": f.title, "source": f.source,
-            "provider": f.provider, "status": f.status, "also": f.also}
+            "provider": f.provider, "status": f.status, "scope": f.scope, "also": f.also}
 
 
 def counts(findings: list[Finding]) -> dict:
@@ -27,7 +27,8 @@ def table(findings: list[Finding], errors: list[str]) -> str:
     lines = []
     for f in findings:
         prov = f" [{f.provider}]" if f.provider else ""
-        status = f" ({f.status})" if f.status else ""
+        st = f.status + (f" · {f.scope}" if f.scope else "")
+        status = f" ({st})" if st else ""
         lines.append(f"  {f.severity:<8} {f.confidence:<6} {f.rule}{prov}{status}\n"
                      f"      {f.title}\n      → {f.source}")
     c = counts(findings)
@@ -61,7 +62,7 @@ def to_html(findings: list[Finding], errors: list[str]) -> str:
             f"<tr><td><span class=sev style='background:{color}'>{f.severity}</span></td>"
             f"<td>{f.confidence}</td><td>{_html.escape(f.provider or '—')}</td>"
             f"<td><code>{_html.escape(f.rule)}</code></td>"
-            f"<td>{_html.escape(f.status or '')}</td>"
+            f"<td>{_html.escape(f.status + (' · ' + f.scope if f.scope else '') or '')}</td>"
             f"<td>{_html.escape(f.title)}<br><small>{_html.escape(f.source)}</small></td></tr>")
     summary = " · ".join(f"{s}: {c[s]}" for s in _COUNTS_ORDER)
     errs = "".join(f"<li>{_html.escape(e)}</li>" for e in errors)
@@ -97,7 +98,8 @@ def to_sarif(findings: list[Finding], errors: list[str]) -> str:
         "ruleId": f.rule,
         "level": level.get(f.severity, "warning"),
         "message": {"text": f"{f.title} [confiance: {f.confidence}]"
-                            + (f" [statut: {f.status}]" if f.status else "")},
+                            + (f" [statut: {f.status}]" if f.status else "")
+                            + (f" [scope: {f.scope}]" if f.scope else "")},
         "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.source}}}],
     } for f in findings]
     doc = {"version": "2.1.0",

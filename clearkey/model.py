@@ -21,6 +21,7 @@ class Finding:
     source: str             # où : URL, chemin, bundle, source map, wayback, bucket, en-tête…
     provider: str = ""      # service identifié (SendGrid, Twilio…) si connu
     status: str = ""        # --check-live : active | inactive | unknown
+    scope: str = ""         # --check-live : droits/mode de la clé (ex. « full access », « mode live »)
     also: list[str] = field(default_factory=list)  # autres endroits où le même secret apparaît
 
     @property
