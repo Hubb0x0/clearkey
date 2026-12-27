@@ -69,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--url", action="append", default=[], help="une URL (répétable)")
     p.add_argument("-f", "--format", choices=FORMATS, default="table")
     p.add_argument("-o", "--output", help="écrire le rapport dans un fichier")
+    p.add_argument("--out-dir", metavar="DOSSIER",
+                   help="écrire rapport.html + rapport.json + rapport.sarif dans ce dossier "
+                        "(un seul scan) et afficher un résumé à l'écran")
     p.add_argument("--fast", action="store_true",
                    help="alléger : pas de crawl profond, ni mutations, ni archive, ni buckets")
     p.add_argument("--max-pages", type=int, default=25, help="pages max crawlées par site (--deep)")
@@ -144,13 +147,27 @@ def main(argv=None) -> int:
         keep = crank(args.min_confidence)
         shown = [f for f in findings if crank(f.confidence) <= keep]
 
-        out = report.render(args.format, shown, errors)
-        if args.output:
-            with open(args.output, "w", encoding="utf-8") as fh:
-                fh.write(out)
-            print(f"Rapport écrit : {args.output}", file=sys.stderr)
+        if args.out_dir:
+            os.makedirs(args.out_dir, exist_ok=True)
+            written = []
+            for fmt, name in (("html", "rapport.html"), ("json", "rapport.json"),
+                              ("sarif", "rapport.sarif")):
+                path = os.path.join(args.out_dir, name)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(report.render(fmt, shown, errors))
+                written.append(path)
+            print(report.render("table", shown, errors))   # résumé à l'écran
+            print(f"\nRapports écrits dans : {args.out_dir}", file=sys.stderr)
+            for pth in written:
+                print(f"  - {pth}", file=sys.stderr)
         else:
-            print(out)
+            out = report.render(args.format, shown, errors)
+            if args.output:
+                with open(args.output, "w", encoding="utf-8") as fh:
+                    fh.write(out)
+                print(f"Rapport écrit : {args.output}", file=sys.stderr)
+            else:
+                print(out)
         if args.show_secrets:
             _print_cleartext(reveal or [])
         return _gate(findings, args.fail_on)

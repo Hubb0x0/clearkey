@@ -37,6 +37,24 @@ clearkey https://exemple.com --show-secrets      # valeurs en clair à l'écran 
 
 La confirmation de propriété est demandée (ou `--i-own-these-assets` en CI).
 
+### Scripts de démarrage (dossier `resultats/`)
+
+Pour lancer un scan sans retaper la commande, et ranger chaque rapport dans un
+dossier horodaté :
+
+- **Windows** : double-clique **`scan.bat`** (il demande l'URL, ou lit `urls.txt`).
+- **Git-Bash / Linux / macOS** : `./scan.sh https://exemple.com` (ou `./scan.sh` pour être questionné).
+
+Les deux demandent une confirmation de propriété, activent `--check-live`, puis
+écrivent `rapport.html` + `.json` + `.sarif` dans `resultats/<horodatage>/` et
+ouvrent automatiquement le rapport HTML et le dossier. En interne :
+
+```bash
+clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatage>
+```
+
+`--out-dir DOSSIER` fait tout cela en **un seul scan** et peut s'utiliser seul.
+
 ### Options principales
 
 | Option | Effet |

@@ -86,6 +86,18 @@ def test_cli_fail_on_gate(monkeypatch):
     assert main(["https://a.test", "--i-own-these-assets", "--fast", "--fail-on", "critical"]) == 0
 
 
+def test_cli_out_dir_writes_three_reports(tmp_path, monkeypatch):
+    def fake_scan(urls, opts, reveal=None):
+        return [Finding("X", "HIGH", "high", "secret", "t", "s")], [], reveal
+    monkeypatch.setattr("clearkey.cli.scan", fake_scan)
+    d = tmp_path / "resultats" / "run1"
+    rc = main(["https://a.test", "--i-own-these-assets", "--fast", "--out-dir", str(d)])
+    assert rc == 0
+    assert (d / "rapport.html").exists() and (d / "rapport.sarif").exists()
+    data = json.loads((d / "rapport.json").read_text(encoding="utf-8"))
+    assert data["findings"][0]["rule"] == "X"
+
+
 def test_cli_min_confidence_filters_display(monkeypatch, capsys):
     def fake_scan(urls, opts, reveal=None):
         return ([Finding("A", "HIGH", "high", "secret", "haute", "s1"),
