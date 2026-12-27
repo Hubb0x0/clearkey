@@ -1,0 +1,170 @@
+{
+  "mail": {
+    "sendgrid": "SendGrid",
+    "mailgun": "Mailgun",
+    "mailjet": "Mailjet",
+    "brevo": "Brevo",
+    "sendinblue": "Brevo",
+    "postmark": "Postmark",
+    "sparkpost": "SparkPost",
+    "mandrill": "Mandrill",
+    "mailchimp": "Mailchimp",
+    "resend": "Resend",
+    "mailersend": "MailerSend",
+    "mailtrap": "Mailtrap",
+    "smtp2go": "SMTP2GO",
+    "elasticemail": "Elastic Email",
+    "elastic_email": "Elastic Email",
+    "pepipost": "Pepipost",
+    "netcore": "Netcore",
+    "socketlabs": "SocketLabs",
+    "zeptomail": "ZeptoMail",
+    "sendpulse": "SendPulse",
+    "mailerlite": "MailerLite",
+    "amazonses": "Amazon SES",
+    "aws_ses": "Amazon SES",
+    "ses_smtp": "Amazon SES",
+    "email-smtp": "Amazon SES",
+    "mailpace": "MailPace",
+    "smtp_com": "SMTP.com",
+    "turbosmtp": "turboSMTP",
+    "turbo_smtp": "turboSMTP",
+    "scaleway": "Scaleway TEM",
+    "postal": "Postal",
+    "sendgrid_api_key": "SendGrid",
+    "mailgun_api_key": "Mailgun",
+    "mg_api_key": "Mailgun",
+    "mailersend_api_key": "MailerSend",
+    "ionos": "IONOS",
+    "gandi": "Gandi",
+    "gmail": "Gmail",
+    "office365": "Microsoft 365",
+    "outlook": "Outlook",
+    "loops": "Loops",
+    "postmarkapp": "Postmark",
+    "tem": "Scaleway TEM"
+  },
+  "sms": {
+    "twilio": "Twilio",
+    "vonage": "Vonage",
+    "nexmo": "Vonage (Nexmo)",
+    "plivo": "Plivo",
+    "messagebird": "MessageBird",
+    "sinch": "Sinch",
+    "infobip": "Infobip",
+    "telnyx": "Telnyx",
+    "clicksend": "ClickSend",
+    "clickatell": "Clickatell",
+    "textmagic": "TextMagic",
+    "textlocal": "Textlocal",
+    "bandwidth": "Bandwidth",
+    "bulksms": "BulkSMS",
+    "msg91": "MSG91",
+    "smsapi": "SMSAPI",
+    "esendex": "Esendex",
+    "ovh": "OVH",
+    "smsfactor": "SMSFactor",
+    "smsmode": "smsmode",
+    "octopush": "Octopush",
+    "allmysms": "allmySMS",
+    "spothit": "Spot-Hit",
+    "spot_hit": "Spot-Hit",
+    "primotexto": "Primotexto",
+    "africastalking": "Africa's Talking",
+    "africas_talking": "Africa's Talking",
+    "termii": "Termii",
+    "kavenegar": "Kavenegar",
+    "gatewayapi": "GatewayAPI",
+    "cm_telecom": "CM.com",
+    "routee": "Routee",
+    "d7networks": "D7",
+    "signalwire": "SignalWire",
+    "telesign": "TeleSign",
+    "unifonic": "Unifonic",
+    "netgsm": "Netgsm",
+    "smsglobal": "SMSGlobal",
+    "burst_sms": "Burst SMS",
+    "aliyun_sms": "Alibaba SMS",
+    "seven_io": "seven.io",
+    "sms77": "seven.io",
+    "bird": "Bird (MessageBird)",
+    "46elks": "46elks",
+    "bulkgate": "BulkGate",
+    "mitto": "Mitto",
+    "wavecell": "Wavecell (Sinch)",
+    "textbelt": "Textbelt",
+    "simpletexting": "SimpleTexting",
+    "ringcentral": "RingCentral",
+    "twizo": "Twizo",
+    "brevo_sms": "Brevo SMS",
+    "mailjet_sms": "Mailjet SMS",
+    "sms_partner": "SMS Partner",
+    "smspartner": "SMS Partner",
+    "levelupcloud": "LevelUp",
+    "didww": "DIDWW",
+    "freemobile": "Free Mobile",
+    "free_mobile": "Free Mobile"
+  },
+  "formats": [
+    {
+      "pattern": "\\bSG\\.[\\w-]{16,32}\\.[\\w-]{32,64}",
+      "kind": "mail",
+      "name": "SendGrid"
+    },
+    {
+      "pattern": "\\bxsmtpsib-[0-9a-f]{64}-\\w{16}",
+      "kind": "mail",
+      "name": "Brevo (SMTP)"
+    },
+    {
+      "pattern": "\\bxkeysib-[0-9a-f]{64}-\\w{16}",
+      "kind": "mail",
+      "name": "Brevo (API)"
+    },
+    {
+      "pattern": "\\bkey-[0-9a-f]{32}\\b",
+      "kind": "mail",
+      "name": "Mailgun"
+    },
+    {
+      "pattern": "\\b[0-9a-f]{32}-us\\d{1,2}\\b",
+      "kind": "mail",
+      "name": "Mailchimp"
+    },
+    {
+      "pattern": "\\bre_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}",
+      "kind": "mail",
+      "name": "Resend"
+    },
+    {
+      "pattern": "\\bmlsn\\.[0-9a-f]{64}\\b",
+      "kind": "mail",
+      "name": "MailerSend"
+    },
+    {
+      "pattern": "\\bapi-[0-9A-Fa-f]{32}\\b",
+      "kind": "mail",
+      "name": "SMTP2GO"
+    },
+    {
+      "pattern": "\\bPC-[0-9A-Fa-f]{40}\\b",
+      "kind": "mail",
+      "name": "Postmark"
+    },
+    {
+      "pattern": "\\bSK[0-9a-f]{32}\\b",
+      "kind": "sms",
+      "name": "Twilio"
+    },
+    {
+      "pattern": "\\bAC[0-9a-f]{32}[\\\"']\\s*,\\s*[\\\"'][0-9a-f]{32}[\\\"']",
+      "kind": "sms",
+      "name": "Twilio"
+    },
+    {
+      "pattern": "\\bKEY[0-9A-F]{32}_\\w{20,}",
+      "kind": "sms",
+      "name": "Telnyx"
+    }
+  ]
+}

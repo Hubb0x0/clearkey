@@ -26,5 +26,8 @@ dev = ["pytest>=7"]
 [tool.setuptools.packages.find]
 include = ["clearkey*"]
 
+[tool.setuptools.package-data]
+clearkey = ["data/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,12 +1,20 @@
 """Services e-mail (SMTP/API) et SMS reconnus, et clés à format fixe (FORMATS).
 
-Repris de InfraGuard (Hubb0x0/fusion-vault-checkov-trivy), module éprouvé.
+Données PILOTÉES PAR FICHIER : les listes MAIL/SMS et les motifs FORMATS vivent
+dans clearkey/data/providers.json (chargé et compilé à l'import). Ajouter un
+fournisseur = éditer ce JSON, pas le code. Si le fichier manque ou est illisible,
+on retombe sur les listes INTÉGRÉES ci-dessous (zéro dépendance, aucune régression).
+
+Base reprise de InfraGuard (Hubb0x0/fusion-vault-checkov-trivy), module éprouvé.
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
-MAIL = {
+# --- Repli intégré (source de vérité si le JSON manque) ----------------------
+BUILTIN_MAIL = {
     "sendgrid": "SendGrid", "mailgun": "Mailgun", "mailjet": "Mailjet", "brevo": "Brevo",
     "sendinblue": "Brevo", "postmark": "Postmark", "sparkpost": "SparkPost",
     "mandrill": "Mandrill", "mailchimp": "Mailchimp", "resend": "Resend",
@@ -20,8 +28,9 @@ MAIL = {
     "sendgrid_api_key": "SendGrid", "mailgun_api_key": "Mailgun", "mg_api_key": "Mailgun",
     "mailersend_api_key": "MailerSend", "ionos": "IONOS", "gandi": "Gandi",
     "gmail": "Gmail", "office365": "Microsoft 365", "outlook": "Outlook",
+    "loops": "Loops", "postmarkapp": "Postmark", "tem": "Scaleway TEM",
 }
-SMS = {
+BUILTIN_SMS = {
     "twilio": "Twilio", "vonage": "Vonage", "nexmo": "Vonage (Nexmo)", "plivo": "Plivo",
     "messagebird": "MessageBird", "sinch": "Sinch", "infobip": "Infobip", "telnyx": "Telnyx",
     "clicksend": "ClickSend", "clickatell": "Clickatell", "textmagic": "TextMagic",
@@ -41,10 +50,8 @@ SMS = {
     "smspartner": "SMS Partner", "levelupcloud": "LevelUp", "didww": "DIDWW",
     "freemobile": "Free Mobile", "free_mobile": "Free Mobile",
 }
-GENERIC = {"mail": re.compile(r"smtp|mail", re.I), "sms": re.compile(r"(?<![a-z])sms", re.I)}
-
-# Clés reconnaissables sans regarder le nom de la variable.
-FORMATS = [(re.compile(p), kind, name) for p, kind, name in [
+# (motif, kind, nom). L'ordre compte.
+BUILTIN_FORMATS = [
     (r"\bSG\.[\w-]{16,32}\.[\w-]{32,64}", "mail", "SendGrid"),
     (r"\bxsmtpsib-[0-9a-f]{64}-\w{16}", "mail", "Brevo (SMTP)"),
     (r"\bxkeysib-[0-9a-f]{64}-\w{16}", "mail", "Brevo (API)"),
@@ -52,10 +59,34 @@ FORMATS = [(re.compile(p), kind, name) for p, kind, name in [
     (r"\b[0-9a-f]{32}-us\d{1,2}\b", "mail", "Mailchimp"),
     (r"\bre_[A-Za-z0-9]{6,12}_[A-Za-z0-9]{20,}", "mail", "Resend"),
     (r"\bmlsn\.[0-9a-f]{64}\b", "mail", "MailerSend"),
+    (r"\bapi-[0-9A-Fa-f]{32}\b", "mail", "SMTP2GO"),
+    (r"\bPC-[0-9A-Fa-f]{40}\b", "mail", "Postmark"),
     (r"\bSK[0-9a-f]{32}\b", "sms", "Twilio"),
     (r"\bAC[0-9a-f]{32}[\"']\s*,\s*[\"'][0-9a-f]{32}[\"']", "sms", "Twilio"),
     (r"\bKEY[0-9A-F]{32}_\w{20,}", "sms", "Telnyx"),
-]]
+]
+
+_DATA = Path(__file__).parent / "data" / "providers.json"
+
+
+def _load():
+    """(MAIL, SMS, FORMATS) depuis le JSON si possible, sinon le repli intégré."""
+    try:
+        raw = json.loads(_DATA.read_text(encoding="utf-8"))
+        mail = {str(k): str(v) for k, v in raw["mail"].items()}
+        sms = {str(k): str(v) for k, v in raw["sms"].items()}
+        fmts = [(f["pattern"], f["kind"], f["name"]) for f in raw["formats"]]
+        compiled = [(re.compile(p), k, n) for p, k, n in fmts]  # lève si un motif est invalide
+        if mail and sms and compiled:
+            return mail, sms, compiled
+    except Exception:
+        pass
+    return dict(BUILTIN_MAIL), dict(BUILTIN_SMS), \
+        [(re.compile(p), k, n) for p, k, n in BUILTIN_FORMATS]
+
+
+MAIL, SMS, FORMATS = _load()
+GENERIC = {"mail": re.compile(r"smtp|mail", re.I), "sms": re.compile(r"(?<![a-z])sms", re.I)}
 
 
 def _word(names) -> re.Pattern:
