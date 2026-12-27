@@ -2,6 +2,8 @@
 
 Repris de InfraGuard (Hubb0x0/fusion-vault-checkov-trivy), module éprouvé.
 """
+from __future__ import annotations
+
 import re
 
 MAIL = {
