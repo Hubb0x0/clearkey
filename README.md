@@ -1,0 +1,110 @@
+# clearkey
+
+> Chasse **exhaustive** aux identifiants **SMTP** et **clés d'API** exposés en clair,
+> à partir d'une liste d'URL (vos actifs). Un seul but, couverture maximale.
+> Lecture seule, non destructeur, **vos actifs uniquement**.
+
+clearkey part d'une ou plusieurs URL et va chercher les secrets *partout* où ils
+traînent en pratique : le HTML et les bundles JS livrés, les **source maps**, les
+objets de config inline, les variables à préfixe public « baquées » au build, les
+service workers, les fichiers de config devinables (et leurs sauvegardes), les
+endpoints qui recrachent la config (`/actuator/env`, phpinfo…), les en-têtes de
+réponse, les listings de répertoire, les archives, les dépôts `.git` exposés, les
+**versions archivées** (Wayback) et les **buckets cloud** listables.
+
+Briques de détection reprises du projet éprouvé
+[InfraGuard](https://github.com/Hubb0x0/fusion-vault-checkov-trivy) ; clearkey est
+un outil neuf, autonome, à but unique. **Stdlib pure, zéro dépendance.**
+
+## Installation
+
+```bash
+pip install -e .          # expose la commande « clearkey »
+# ou sans installer :
+python -m clearkey --help
+```
+
+## Utilisation
+
+```bash
+clearkey urls.txt                      # un URL par ligne (# = commentaire)
+clearkey https://exemple.com           # exhaustif par défaut
+clearkey https://a https://b --fast    # mode léger (pas de crawl/mutations/archive/buckets)
+clearkey urls.txt -f html -o rapport.html
+clearkey https://exemple.com --check-live        # teste si les clés sont encore actives
+clearkey https://exemple.com --show-secrets      # valeurs en clair à l'écran (jamais dans un fichier)
+```
+
+La confirmation de propriété est demandée (ou `--i-own-these-assets` en CI).
+
+### Options principales
+
+| Option | Effet |
+|---|---|
+| *(défaut)* | **exhaustif** : crawl profond + tous les chemins + mutations + archive + buckets |
+| `--fast` | léger : page d'accueil + chemins de base + endpoints + en-têtes |
+| `--max-pages N` | pages max crawlées par site |
+| `--max-snapshots N` | captures Wayback max par URL |
+| `--no-wayback` / `--no-buckets` / `--no-mutations` | retirer une source |
+| `--check-live` | vérifie en lecture seule si une clé est active (SendGrid/Mailgun/Stripe/GitHub/Twilio) |
+| `--show-secrets` | affiche les valeurs à l'écran (refusé avec `-o` ou un format ≠ table) |
+| `--min-confidence {high,medium,low}` | filtre l'affichage par confiance |
+| `--fail-on {critical,high,medium,low,info,none}` | code de sortie 1 pour la CI |
+| `-f {table,json,html,sarif,junit}` | format de sortie |
+
+## Ce que chaque finding indique
+
+Sévérité · **confiance** (`high` = format reconnu, `medium` = nom + contexte,
+`low` = entropie) · emplacement · fournisseur (si connu) · statut (avec
+`--check-live`). **La valeur du secret n'est jamais incluse** dans un rapport ;
+elle ne s'affiche qu'à l'écran via `--show-secrets`.
+
+## Sources couvertes
+
+1. HTML de la page + **crawl profond** multi-pages
+2. Bundles **JS** même-domaine + leurs **source maps** (`sourcesContent`)
+3. Config inline (`window.__ENV__`, `__CONFIG__`, `__RUNTIME_CONFIG__`…)
+4. Variables à **préfixe public** (`NEXT_PUBLIC_`, `VITE_`, `REACT_APP_`,
+   `VUE_APP_`, `NUXT_PUBLIC_`, `GATSBY_`) + motif **EmailJS**
+5. **Service workers** (`/sw.js`…) et manifest PWA
+6. **Commentaires** HTML/JS
+7. **Fichiers de config** devinables : dotenv (+ variantes), Laravel, Spring,
+   Rails, Node, .NET, WordPress, docker-compose, Terraform state, CI
+   (GitHub/GitLab/Jenkins/CircleCI/Netlify/Vercel), k8s values
+8. **Générateur de mutations** (`.bak/.old/.orig/.save/.swp/~/.tmp/(1)`) sur chaque config
+9. **Endpoints de config** : `/actuator/env` & `/configprops` (JSON aplati),
+   phpinfo/debug, `/api/config`·`/api/settings`·`/api/v1/me`, **introspection GraphQL**
+10. **En-têtes** de réponse (`X-Api-Key` et équivalents)
+11. **Listing de répertoire** activé → récupération des fichiers config/backup listés
+12. **Archives** (`backup.zip/.tar.gz/.sql`, `dump.sql`) et **dépôt `.git`** exposé
+13. **Versions archivées** (Wayback CDX, contenu brut via `id_`)
+14. **Buckets cloud** listables (S3/GCS/Azure) dérivés du domaine → objets sensibles
+
+## Détection
+
+- **Format** (`providers.FORMATS` + `secretscan`) : SendGrid, Brevo, Mailgun,
+  Mailchimp, Resend, MailerSend, Twilio, Telnyx, AWS, compte de service GCP,
+  Stripe, GitHub/GitLab, Slack, npm, Shopify, DigitalOcean, OpenAI, Anthropic,
+  clés privées PEM, JWT…
+- **Nom + contexte voisin** (user/host/port/service autour de la valeur).
+- **Entropie de Shannon** pour les clés sans format fixe (Postmark, SparkPost,
+  Scaleway…), uniquement dans les fichiers de config, près d'un contexte
+  key/secret/token/mail/smtp/sms.
+- Filtrage des gabarits (`<ta-clé>`, `$VAR`, `xxxx`, `true/false`, `…EXAMPLE`).
+
+## Sûreté
+
+- Lecture seule : uniquement GET/HEAD (une seule requête POST, l'introspection
+  GraphQL, sans mutation). Aucune charge destructrice, aucun essai de mot de passe.
+- Vos actifs uniquement (confirmation de propriété).
+- Aucune valeur de secret dans les findings ni les rapports.
+
+## Développement
+
+```bash
+python -m pytest -q      # tests mockés par source et par détecteur, zéro réseau
+```
+
+## Licence
+
+MIT.

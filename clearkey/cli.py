@@ -1,0 +1,156 @@
+"""clearkey : chasse exhaustive aux identifiants SMTP / clés d'API exposés.
+
+Usage : clearkey urls.txt           (un URL par ligne)
+        clearkey https://a https://b
+Exhaustif par défaut ; --fast pour alléger.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+from . import __version__, report
+from .model import ClearkeyError, crank
+from .scan import Options, scan
+
+FORMATS = ["table", "json", "html", "sarif", "junit"]
+CONFIDENCES = ["high", "medium", "low"]
+_SEV_ORDER = ["critical", "high", "medium", "low", "info"]
+
+
+def _read_targets(args) -> list[str]:
+    urls: list[str] = []
+    for item in args.targets:
+        if os.path.isfile(item):
+            with open(item, encoding="utf-8", errors="replace") as fh:
+                urls += [ln.strip() for ln in fh if ln.strip() and not ln.lstrip().startswith("#")]
+        else:
+            urls.append(item)
+    urls += args.url
+    seen, out = set(), []
+    for u in urls:
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
+def _confirm_ownership(args) -> None:
+    if args.i_own_these_assets:
+        return
+    if sys.stdin.isatty():
+        ans = input("Confirmez-vous posséder ces actifs, ou être autorisé à les auditer ? "
+                    "(oui/non) ").strip().lower()
+        if ans not in ("oui", "o", "yes", "y"):
+            raise ClearkeyError("annulé")
+    else:
+        raise ClearkeyError("confirmation requise : relancez avec --i-own-these-assets "
+                            "(à n'utiliser que pour VOS actifs)")
+
+
+def _print_cleartext(reveal: list) -> None:
+    print("\nSECRETS EN CLAIR (écran uniquement — ne partagez pas cet affichage)", file=sys.stderr)
+    if not reveal:
+        print("  aucun", file=sys.stderr)
+    seen = set()
+    for where, line, ctx in reveal:
+        if (where, line) in seen:
+            continue
+        seen.add((where, line))
+        print(f"  {where}\n    {line}", file=sys.stderr)
+        for c in ctx:
+            print(f"      · {c}", file=sys.stderr)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="clearkey", description=__doc__.splitlines()[0])
+    p.add_argument("targets", nargs="*", help="URL(s), ou un fichier .txt (un URL par ligne)")
+    p.add_argument("--url", action="append", default=[], help="une URL (répétable)")
+    p.add_argument("-f", "--format", choices=FORMATS, default="table")
+    p.add_argument("-o", "--output", help="écrire le rapport dans un fichier")
+    p.add_argument("--fast", action="store_true",
+                   help="alléger : pas de crawl profond, ni mutations, ni archive, ni buckets")
+    p.add_argument("--max-pages", type=int, default=25, help="pages max crawlées par site (--deep)")
+    p.add_argument("--max-snapshots", type=int, default=25, help="captures Wayback max par URL")
+    p.add_argument("--no-wayback", action="store_true", help="ne pas interroger archive.org")
+    p.add_argument("--no-buckets", action="store_true", help="ne pas chercher de buckets cloud")
+    p.add_argument("--no-mutations", action="store_true", help="ne pas décliner les sauvegardes de config")
+    p.add_argument("--check-live", action="store_true",
+                   help="tester si les clés trouvées sont encore actives (envoie la clé au "
+                        "fournisseur, VOS clés uniquement)")
+    p.add_argument("--show-secrets", action="store_true",
+                   help="afficher les valeurs en clair à l'écran (refusé avec -o ou un format non-table)")
+    p.add_argument("--min-confidence", choices=CONFIDENCES, default="low",
+                   help="n'afficher que les résultats d'au moins cette confiance")
+    p.add_argument("--fail-on", choices=_SEV_ORDER + ["none"], default="none",
+                   help="code de sortie 1 si un résultat atteint cette sévérité (pour la CI)")
+    p.add_argument("--timeout", type=int, default=15, help="secondes par requête")
+    p.add_argument("--delay", type=float, default=0.0, help="pause entre requêtes (par hôte)")
+    p.add_argument("--workers", type=int, default=4, help="URL (domaines) analysées en parallèle")
+    p.add_argument("--i-own-these-assets", action="store_true",
+                   help="confirme sans question que ces actifs vous appartiennent")
+    p.add_argument("-V", "--version", action="version", version=f"clearkey {__version__}")
+    return p
+
+
+def _gate(findings, fail_on: str) -> int:
+    if fail_on == "none":
+        return 0
+    from .model import rank, SEVERITIES
+    threshold = rank(fail_on.upper())
+    return 1 if any(rank(f.severity) <= threshold for f in findings) else 0
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        targets = _read_targets(args)
+        if not targets:
+            raise ClearkeyError("aucune cible : donnez une URL, ou un fichier .txt qui en liste une par ligne")
+        if args.show_secrets and (args.output or args.format != "table"):
+            raise ClearkeyError("--show-secrets est réservé à l'affichage écran : "
+                                "retirez -o et gardez le format table")
+        _confirm_ownership(args)
+
+        if args.fast:
+            opts = Options.fast(max_pages=min(args.max_pages, 5), timeout=args.timeout,
+                                delay=args.delay, workers=args.workers, check_live=args.check_live)
+        else:
+            opts = Options(deep=True, max_pages=args.max_pages,
+                           max_snapshots=0 if args.no_wayback else args.max_snapshots,
+                           mutations=not args.no_mutations,
+                           do_wayback=not args.no_wayback, do_buckets=not args.no_buckets,
+                           timeout=args.timeout, delay=args.delay, workers=args.workers,
+                           check_live=args.check_live)
+
+        print(f"clearkey : audit de {len(targets)} actif(s) — "
+              + ("mode rapide" if args.fast else "exhaustif"), file=sys.stderr)
+        # reveal collecté si on doit valider en direct OU afficher les secrets.
+        reveal = [] if (args.check_live or args.show_secrets) else None
+        findings, errors, reveal = scan(targets, opts, reveal=reveal)
+
+        # filtre de confiance pour l'affichage
+        keep = crank(args.min_confidence)
+        shown = [f for f in findings if crank(f.confidence) <= keep]
+
+        out = report.render(args.format, shown, errors)
+        if args.output:
+            with open(args.output, "w", encoding="utf-8") as fh:
+                fh.write(out)
+            print(f"Rapport écrit : {args.output}", file=sys.stderr)
+        else:
+            print(out)
+        if args.show_secrets:
+            _print_cleartext(reveal or [])
+        return _gate(findings, args.fail_on)
+    except ClearkeyError as e:
+        print(f"erreur : {e}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("interrompu", file=sys.stderr)
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

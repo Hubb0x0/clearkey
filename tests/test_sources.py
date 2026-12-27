@@ -1,0 +1,165 @@
+import json
+
+from clearkey.sources import Ctx, archive, buckets, endpoints, exposure, files, pages
+from tests.conftest import FakeResp
+
+
+def _ctx(client, home=None, **kw):
+    opts = dict(root="https://ex.test", base_url="https://ex.test/", home=home, client=client)
+    opts.update(kw)
+    return Ctx(**opts)
+
+
+# --- pages : HTML + JS + source map ------------------------------------------
+def test_pages_collects_html_js_and_sourcemap(make_client):
+    html = (b'<html><script src="/app.js"></script>'
+            b'<script>window.__ENV__={API="x"}</script></html>')
+    js = b'var a=1;//# sourceMappingURL=/app.js.map'
+    smap = json.dumps({"sourcesContent": ["const KEY='in-original-source'"]}).encode()
+
+    def route(url, method):
+        if url.endswith("/app.js.map"):
+            return FakeResp(body=smap, ctype="application/json")
+        if url.endswith("/app.js"):
+            return FakeResp(body=js, ctype="application/javascript")
+        return None
+
+    client = make_client(route)
+    home = FakeResp(body=html, url="https://ex.test/")
+    blobs, f, e = pages.collect(_ctx(client, home=home, deep=False))
+    srcs = [b.source for b in blobs]
+    assert "https://ex.test/" in srcs
+    assert any(s.endswith("/app.js") for s in srcs)
+    assert any("app.js.map" in s for s in srcs)
+    # le contenu d'origine de la source map est bien récupéré…
+    assert any("in-original-source" in b.text for b in blobs if "map" in b.source)
+    # …et scanné comme du CODE (bare=False), pas comme de la config
+    assert all(not b.bare for b in blobs if "map" in b.source)
+
+
+# --- files : fichier de config + mutations -----------------------------------
+def test_files_flags_exposed_env_and_scans_it(make_client):
+    def route(url, method):
+        if url.endswith("/.env"):
+            return FakeResp(body=b"MAIL_PASSWORD=secret123\nMAIL_HOST=smtp.sendgrid.net",
+                            ctype="text/plain")
+        return None
+
+    client = make_client(route)
+    blobs, findings, e = files.collect(_ctx(client, mutations=False))
+    assert any(f.rule == "EXPOSED_FILE" for f in findings)
+    assert any(b.source.endswith("/.env") and b.bare for b in blobs)
+
+
+def test_files_mutations_gated(make_client):
+    seen = []
+
+    def route(url, method):
+        seen.append(url)
+        return None
+
+    client = make_client(route)
+    files.collect(_ctx(client, mutations=False))
+    assert not any(u.endswith("/config.php.swp") for u in seen)  # mutation pure
+    seen.clear()
+    files.collect(_ctx(client, mutations=True))
+    assert any(u.endswith("/config.php.swp") for u in seen)
+
+
+# --- endpoints : actuator aplati, valeurs masquées écartées ------------------
+def test_actuator_flattened(make_client):
+    env = {"propertySources": [{"properties": {
+        "spring.mail.password": {"value": "Zx7Qk2Vb9Lm4Rt8Wp"},
+        "spring.mail.host": {"value": "smtp.sendgrid.net"}}}]}
+
+    def route(url, method):
+        if url.endswith("/actuator/env"):
+            return FakeResp(body=json.dumps(env).encode(), ctype="application/json")
+        return None
+
+    blobs, findings, e = endpoints.collect(_ctx(make_client(route)))
+    assert any(f.rule == "ACTUATOR_EXPOSED" for f in findings)
+    text = "\n".join(b.text for b in blobs)
+    assert "spring.mail.password=" in text and "spring.mail.host=" in text
+
+
+def test_graphql_introspection_detected(make_client):
+    def route(url, method):
+        if url.endswith("/graphql") and method == "POST":
+            return FakeResp(body=b'{"data":{"__schema":{"queryType":{"name":"Query"}}}}',
+                            ctype="application/json")
+        return None
+
+    _, findings, _ = endpoints.collect(_ctx(make_client(route)))
+    assert any(f.rule == "GRAPHQL_INTROSPECTION" for f in findings)
+
+
+# --- exposure : listing + .git -----------------------------------------------
+def test_dir_listing_and_fetch(make_client):
+    listing = b"<title>Index of /backup/</title><a href='prod.env'>prod.env</a>"
+
+    def route(url, method):
+        if url.endswith("/backup/"):
+            return FakeResp(body=listing)
+        if url.endswith("/backup/prod.env"):
+            return FakeResp(body=b"SMTP_PASSWORD=abc12345", ctype="text/plain")
+        return None
+
+    blobs, findings, e = exposure.collect(_ctx(make_client(route)))
+    assert any(f.rule == "DIR_LISTING" for f in findings)
+    assert any(b.source.endswith("/backup/prod.env") for b in blobs)
+
+
+def test_git_exposed(make_client):
+    def route(url, method):
+        if url.endswith("/.git/config"):
+            return FakeResp(body=b"[core]\n[remote \"origin\"]\n\turl=https://u:p@github.com/x/y",
+                            ctype="text/plain")
+        return None
+
+    blobs, findings, e = exposure.collect(_ctx(make_client(route)))
+    assert any(f.rule == "GIT_EXPOSED" for f in findings)
+    assert any(b.source.endswith("/.git/config") for b in blobs)
+
+
+# --- archive : wayback CDX + fallback ----------------------------------------
+def test_wayback_prefix_then_exact(make_client):
+    cdx = json.dumps([["urlkey", "timestamp", "original"],
+                      ["x", "20200101000000", "http://ex.test/"]]).encode()
+
+    def route(url, method):
+        if "cdx" in url and "ex.test*" in url:
+            return FakeResp(body=b"[]", ctype="application/json")        # préfixe vide
+        if "cdx" in url:
+            return FakeResp(body=cdx, ctype="application/json")          # exact
+        if "id_/http://ex.test/" in url:
+            return FakeResp(body=b"SENDGRID_KEY=SG.xxx", ctype="text/html")
+        return None
+
+    blobs, f, e = archive.collect(_ctx(make_client(route), do_wayback=True, max_snapshots=5))
+    assert any("ex.test" in b.source for b in blobs)
+
+
+def test_wayback_off():
+    assert archive.collect(_ctx(None, do_wayback=False)) == ([], [], [])
+
+
+# --- buckets -----------------------------------------------------------------
+def test_bucket_listable_and_object_fetch(make_client):
+    xml = (b"<ListBucketResult><Key>config/prod.env</Key><Key>logo.png</Key></ListBucketResult>")
+
+    def route(url, method):
+        if url.startswith("https://ex.s3.amazonaws.com/") and url.endswith("/"):
+            return FakeResp(body=xml, ctype="application/xml")
+        if url.endswith("config/prod.env"):
+            return FakeResp(body=b"MAILGUN_PASSWORD=secret", ctype="text/plain")
+        return None
+
+    blobs, findings, e = buckets.collect(_ctx(make_client(route), do_buckets=True))
+    assert any(f.rule == "BUCKET_LISTABLE" for f in findings)
+    assert any(b.source.endswith("config/prod.env") for b in blobs)
+
+
+def test_bucket_candidates():
+    names = buckets.candidates("fructo.app")
+    assert "fructo" in names and "fructo-backup" in names

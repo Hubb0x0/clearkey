@@ -1,0 +1,56 @@
+from clearkey import credentials, secretscan
+from clearkey.detect import scan_blob
+from clearkey.sources import Blob
+
+# un vrai jeton Stripe live assemblé en morceaux (pas de littéral complet en source)
+STRIPE = "sk_live_" + "4eC39Hq" + "LyjWDarjtT1zdp7dc"
+
+
+def _rules(findings):
+    return {f.rule for f in findings}
+
+
+def test_format_match_is_high_confidence():
+    f = scan_blob(Blob("x.js", f'key="{STRIPE}"', False))
+    assert any(x.rule == "STRIPE_SECRET" and x.confidence == "high" for x in f)
+    assert all(STRIPE not in x.title for x in f)  # la valeur ne fuit pas
+
+
+def test_name_plus_context_medium():
+    txt = "MAIL_HOST=smtp.sendgrid.net\nMAIL_PASSWORD=Zx7Qk2Vb9Lm4Rt8Wp1Yc6Nd"
+    f = scan_blob(Blob("app.env", txt, True))
+    assert any(x.rule == "SMTP_CREDENTIAL" and x.confidence == "medium" for x in f)
+
+
+def test_public_prefix_without_vendor_is_low():
+    # nom sans mot « secret » (sinon capté en PLAINTEXT), valeur clé-ish
+    f = scan_blob(Blob("main.js", 'VITE_ANALYTICS_ID="Ab12Cd34Ef56Gh78Ij90"', False))
+    assert any(x.rule == "PUBLIC_ENV_KEY" and x.severity == "LOW" for x in f)
+
+
+def test_entropy_only_in_config_not_in_pages():
+    txt = "POSTMARK_HOST=smtp.postmarkapp.com\nTOKEN=Zx7Qk2Vb9Lm4Rt8Wp1Yc6Nd3Fg5Hj0Ss"
+    assert any(x.confidence == "low" or x.rule.endswith("CREDENTIAL")
+               for x in scan_blob(Blob("c.env", txt, True)))
+    # même texte traité comme page livrée (bare=False) : pas d'entropie
+    page = "mail = contact\nhash = Zx7Qk2Vb9Lm4Rt8Wp1Yc6Nd3Fg5Hj0Ss"
+    assert scan_blob(Blob("p.html", page, False)) == []
+
+
+def test_placeholders_filtered():
+    assert secretscan.scan_lines('aws="AKIAIOSFODNN7EXAMPLE"') == []
+    assert scan_blob(Blob("x.env", 'SENDGRID_PASSWORD=<your-key-here>', True)) == []
+
+
+def test_high_value_formats():
+    r = _rules(scan_blob(Blob("b.js",
+        "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----", False)))
+    assert "PRIVATE_KEY" in r
+
+
+def test_reveal_channel_collects_line_but_findings_do_not():
+    reveal = []
+    txt = "SENDGRID_PASSWORD=RealLookingValue12345"
+    findings = scan_blob(Blob("s.env", txt, True), reveal=reveal)
+    assert reveal and "RealLookingValue12345" in reveal[0][1]
+    assert all("RealLookingValue12345" not in f.title for f in findings)
