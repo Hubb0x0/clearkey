@@ -10,17 +10,16 @@ cd /d "%~dp0"
 rem --- Python ----------------------------------------------------------------
 where python >nul 2>&1 && (set "PY=python") || (set "PY=py")
 
-rem --- Cibles : arguments, sinon urls.txt, sinon on demande ------------------
+rem --- Cibles : arguments, sinon on DEMANDE le fichier .txt des URL ----------
 set "TARGETS=%*"
 if "%TARGETS%"=="" (
-  if exist urls.txt (
-    set "TARGETS=urls.txt"
-    echo Lecture de urls.txt
-  ) else (
-    set /p "TARGETS=URL(s) a scanner (separees par un espace) : "
-  )
+  set "FILE=urls.txt"
+  set /p "FILE=Chemin du fichier .txt contenant les URL (une par ligne) [urls.txt] : "
+  rem retirer d'eventuels guillemets ^(glisser-deposer du fichier^)
+  set "FILE=!FILE:"=!"
+  if not exist "!FILE!" ( echo Fichier introuvable : !FILE! & pause & exit /b 1 )
+  set "TARGETS=!FILE!"
 )
-if "%TARGETS%"=="" ( echo Aucune URL. & pause & exit /b 1 )
 
 rem --- Confirmation de propriete (--check-live envoie TES cles aux fournisseurs)
 set /p "OWN=Confirmes-tu auditer TES propres actifs ? (oui/non) "

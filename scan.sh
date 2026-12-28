@@ -9,19 +9,16 @@ cd "$(dirname "$0")"                       # se placer dans le dossier du projet
 
 PY="python"; command -v python >/dev/null 2>&1 || PY="python3"
 
-# --- Cibles : arguments, sinon urls.txt, sinon on demande --------------------
+# --- Cibles : arguments, sinon on DEMANDE le fichier .txt des URL ------------
 TARGETS=("$@")
 if [ ${#TARGETS[@]} -eq 0 ]; then
-  if [ -f urls.txt ]; then
-    echo "Lecture de urls.txt"
-    TARGETS=(urls.txt)
-  else
-    read -rp "URL(s) à scanner (séparées par un espace) : " line
-    # shellcheck disable=SC2206
-    TARGETS=($line)
-  fi
+  read -rp "Chemin du fichier .txt contenant les URL (une par ligne) [urls.txt] : " file
+  file="${file:-urls.txt}"
+  file="${file%\"}"; file="${file#\"}"     # retirer les guillemets (glisser-déposer)
+  file="${file/#\~/$HOME}"                 # ~ -> dossier perso
+  [ -f "$file" ] || { echo "Fichier introuvable : $file"; exit 1; }
+  TARGETS=("$file")
 fi
-[ ${#TARGETS[@]} -eq 0 ] && { echo "Aucune URL."; exit 1; }
 
 # --- Confirmation de propriété (--check-live envoie TES clés aux fournisseurs) -
 read -rp "Confirmes-tu auditer TES propres actifs ? (oui/non) " own

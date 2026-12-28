@@ -42,8 +42,14 @@ La confirmation de propriété est demandée (ou `--i-own-these-assets` en CI).
 Pour lancer un scan sans retaper la commande, et ranger chaque rapport dans un
 dossier horodaté :
 
-- **Windows** : double-clique **`scan.bat`** (il demande l'URL, ou lit `urls.txt`).
-- **Git-Bash / Linux / macOS** : `./scan.sh https://exemple.com` (ou `./scan.sh` pour être questionné).
+- **Windows** : double-clique **`scan.bat`** → il **demande le fichier `.txt`**
+  contenant les URL (une par ligne ; défaut `urls.txt`).
+- **Git-Bash / Linux / macOS** : `./scan.sh` (demande le fichier `.txt`), ou
+  `./scan.sh https://exemple.com` pour passer les URL en argument.
+
+Copie `urls.exemple.txt` en `urls.txt`, mets-y tes URL (une par ligne), puis
+lance le script : à l'invite, valide simplement `urls.txt` (ou indique un autre
+chemin — le glisser-déposer du fichier sur l'invite fonctionne).
 
 Les deux demandent une confirmation de propriété, activent `--check-live`, puis
 écrivent `rapport.html` + `.json` + `.sarif` dans `resultats/<horodatage>/` et

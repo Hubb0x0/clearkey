@@ -1,0 +1,5 @@
+# Liste des URL à auditer — une par ligne.
+# Copie ce fichier en « urls.txt » et remplace par TES propres actifs.
+# Les lignes vides et celles commençant par # sont ignorées.
+https://exemple.com
+https://app.exemple.com
