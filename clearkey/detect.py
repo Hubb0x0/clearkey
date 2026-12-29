@@ -13,7 +13,7 @@ from .model import Finding, calibrate
 from .sources import Blob
 
 # Règles « publiques par conception » : exposées mais faible gravité.
-_LOW_RULES = {"PUBLIC_ENV_KEY"}
+_LOW_RULES = {"PUBLIC_ENV_KEY", "PUBLIC_CLIENT_TOKEN"}
 
 
 def _scan_text(source: str, text: str, bare: bool, add):

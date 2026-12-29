@@ -97,6 +97,25 @@ _PLACEHOLDER = re.compile(
     r"|your[_-]|change[_-]?me|change[_-]?this|changethis|placeholder"
     r"|replace[_-]?me|redacted|yourdomain", re.I)
 
+# Jetons à FORMAT fixe d'autres services, pour qu'ils soient classés correctement
+# (et pas versés dans le fourre-tout « SMTP » faute de détecteur dédié).
+_GITHUB_TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,})\b")
+_SHOPIFY_SECRET = re.compile(r"\bshp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32}\b")
+
+# Jetons front PUBLICS par conception (Shopify Storefront / Buy Button, jeton de
+# panier / de checkout) : présents dans le JS livré au navigateur, donc faible
+# gravité réelle. Reconnus par le NOM de la variable (pas par une valeur secrète).
+_PUBLIC_FRONT = re.compile(
+    r"(?i)(?:shopify[\w.]*?(?:storefront|buy_?button)"
+    r"|storefront[\w.]*?token|buy_?button[\w.]*?token"
+    r"|cart_?token|checkout_?token|storefront_?access_?token)")
+# Noms qui désignent clairement un service NON-mail : on ne leur colle jamais
+# l'étiquette « SMTP » via le contexte voisin (évite buyButtonToken -> [SMTP]).
+_NONMAIL_NAME = re.compile(
+    r"(?i)(shopify|storefront|buy_?button|cart|checkout|stripe|paypal|braintree|adyen|"
+    r"klarna|paddle|square|algolia|segment|mapbox|recaptcha|tinymce|firebase|sentry|"
+    r"pusher|intercom|amplitude|mixpanel|datadog|cloudinary|contentful|sanity|gtm)")
+
 # Variables à préfixe public « baqué » au build : la valeur part dans le bundle livré.
 _PUBLIC_PREFIX = re.compile(
     r"""(?ix)\b(?P<key>(?:NEXT_PUBLIC|VITE|REACT_APP|VUE_APP|NUXT_PUBLIC|GATSBY|PUBLIC)_[A-Z0-9_]*)
@@ -131,6 +150,14 @@ def _match(lines: list[str], i: int, bare: bool):
     for pattern, kind, name in providers.FORMATS:
         if pattern.search(line):
             r, t, p = _named((kind, name), "clé reconnue à son format")
+            return r, t, "high", p
+
+    # Jetons d'autres services à format fixe (GitHub, Shopify Admin/privé) :
+    # classés à leur nom propre, jamais rabattus sur « SMTP ».
+    for rx, pname in ((_GITHUB_TOKEN, "GitHub"), (_SHOPIFY_SECRET, "Shopify")):
+        mm = rx.search(line)
+        if mm and not _PLACEHOLDER.search(mm.group(0)):
+            r, t, p = _named(("api", pname), "clé reconnue à son format")
             return r, t, "high", p
 
     def around():
@@ -199,8 +226,17 @@ def _match(lines: list[str], i: int, bare: bool):
             if vendor is not None:
                 r, t, p = _named(("api", vendor), m["key"])
                 return r, t, "medium", p
+            # Jeton front PUBLIC par conception (Shopify Storefront/Buy Button,
+            # jeton de panier/checkout) : exposé dans le JS livré, faible gravité.
+            if _PUBLIC_FRONT.search(m["key"]):
+                prov = "Shopify (Storefront)" if re.search(
+                    r"(?i)shopify|storefront|buy_?button", m["key"]) else ""
+                return ("PUBLIC_CLIENT_TOKEN",
+                        f"Jeton client public (front) : {m['key']}", "medium", prov)
             # Nom vraiment vague (api_key/token/secret/password seuls) : contexte voisin.
-            if (_VAGUE.fullmatch(m["key"]) or _PWISH.search(m["key"])) and (svc := around()):
+            # On n'applique PAS le contexte mail à un nom qui désigne un service non-mail.
+            if (_VAGUE.fullmatch(m["key"]) or _PWISH.search(m["key"])) \
+                    and not _NONMAIL_NAME.search(m["key"]) and (svc := around()):
                 r, t, p = _named(svc, m["key"])
                 return r, t, "medium", p
             return "PLAINTEXT_CREDENTIAL", f"Identifiant en clair : {m['key']}", "medium", ""
