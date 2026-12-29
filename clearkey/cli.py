@@ -276,6 +276,12 @@ def _write_cleartext_file(out_dir: str, reveal: list) -> str | None:
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(_CLEARTEXT_HEADER + _cleartext_report(reveal) + "\n")
+    # chmod AVANT le rename : os.replace conserve le mode de la source, donc le
+    # fichier final n'est jamais exposé en 0644, même brièvement (POSIX).
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
     os.replace(tmp, path)
     try:
         os.chmod(path, 0o600)

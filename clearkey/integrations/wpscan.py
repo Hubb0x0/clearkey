@@ -7,20 +7,21 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 
 from ..model import Finding
 from . import runner
 
 
 def _cves(v: dict) -> str:
-    refs = (v.get("references") or {}).get("cve") or []
-    return " ".join(f"CVE-{c}" for c in refs) if refs else ""
+    refs = v.get("references")
+    cve = refs.get("cve") if isinstance(refs, dict) else None
+    return " ".join(f"CVE-{c}" for c in cve) if isinstance(cve, list) else ""
 
 
 def _severity(v: dict) -> str:
     """Sévérité depuis un CVSS éventuel, sinon HIGH (une vuln connue est sérieuse)."""
-    cvss = v.get("cvss") or (v.get("references") or {}).get("cvss")
+    refs = v.get("references")
+    cvss = v.get("cvss") or (refs.get("cvss") if isinstance(refs, dict) else None)
     try:
         score = float(cvss.get("score") if isinstance(cvss, dict) else cvss)
     except (TypeError, ValueError, AttributeError):
@@ -35,15 +36,18 @@ def _severity(v: dict) -> str:
 
 
 def _vulns_of(container: dict, root: str, out: list) -> None:
-    """`container` = dict nom_composant -> info, ou un seul composant (main_theme)."""
+    """`container` = dict nom_composant -> info. On itère chaque composant et on
+    saute ceux qui ne sont pas des dicts (un sibling null ne fait pas perdre les
+    autres)."""
     if not isinstance(container, dict):
         return
-    items = container.items() if all(isinstance(x, dict) for x in container.values()) \
-        else [("", container)]
-    for name, comp in items:
+    for name, comp in container.items():
         if not isinstance(comp, dict):
             continue
-        for v in comp.get("vulnerabilities") or []:
+        vulns = comp.get("vulnerabilities")
+        if not isinstance(vulns, list):
+            continue
+        for v in vulns:
             if not isinstance(v, dict):
                 continue
             title = v.get("title") or "Vulnérabilité"
@@ -87,7 +91,7 @@ def run(root: str, opts) -> tuple[list[Finding], list[str]]:
     argv = [opts.wpscan_bin, "--url", root, "--format", "json", "--no-banner"]
     if tok:
         argv += ["--api-token", tok]
-    argv += shlex.split(opts.wpscan_args or "")
+    argv += runner.split_args(opts.wpscan_args or "")
     stdout, err = runner.run_tool(argv, opts.wpscan_timeout)
     findings = parse(stdout, root)
     # WPScan sort en code non nul quand il TROUVE des vulnérabilités : si on a

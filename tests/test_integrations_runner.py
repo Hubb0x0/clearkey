@@ -35,3 +35,15 @@ def test_run_tool_timeout(monkeypatch):
     monkeypatch.setattr(runner.subprocess, "run", boom)
     out, err = runner.run_tool(["x"], 5)
     assert out == "" and err and "timeout" in err.lower()
+
+
+def test_split_args_posix_backslash():
+    assert runner.split_args("-t a/b -e vp", windows=False) == ["-t", "a/b", "-e", "vp"]
+
+
+def test_split_args_windows_keeps_backslashes():
+    assert runner.split_args(r"-t C:\x\y -e vp", windows=True) == ["-t", r"C:\x\y", "-e", "vp"]
+
+
+def test_split_args_windows_strips_quotes():
+    assert runner.split_args('-e "vp"', windows=True) == ["-e", "vp"]

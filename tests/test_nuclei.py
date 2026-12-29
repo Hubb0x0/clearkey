@@ -34,3 +34,9 @@ def test_run_uses_runner(monkeypatch):
         delay = 0.0
     fs, errs = nuclei.run("https://ex.com", O())
     assert any(f.rule == "NUCLEI:git-config" for f in fs) and errs == []
+
+
+def test_parse_tolerates_non_dict_info():
+    fs = nuclei.parse('{"template-id":"t","info":[1,2]}', "https://ex.com")   # ne doit PAS lever
+    assert any(f.rule == "NUCLEI:t" for f in fs)
+    assert fs[0].title == "t"

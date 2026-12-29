@@ -23,3 +23,23 @@ def test_parse_non_wordpress_is_empty():
     assert wpscan.parse('{"not":"wp"}', "https://ex.com") == []
     assert wpscan.parse("", "https://ex.com") == []
     assert wpscan.parse("garbage{", "https://ex.com") == []
+
+
+def test_parse_tolerates_non_dict_references():
+    js = '{"plugins":{"p":{"vulnerabilities":[{"title":"X","references":["a"]}]}}}'
+    fs = wpscan.parse(js, "https://ex.com")   # ne doit PAS lever
+    v = next(f for f in fs if f.rule == "WPSCAN:VULN")
+    assert v.title == "X"
+
+
+def test_parse_cve_as_string_not_exploded():
+    js = '{"plugins":{"p":{"vulnerabilities":[{"title":"X","references":{"cve":"2024-1"}}]}}}'
+    fs = wpscan.parse(js, "https://ex.com")
+    v = next(f for f in fs if f.rule == "WPSCAN:VULN")
+    assert v.title == "X"   # cve en chaîne ignorée, pas itérée caractère par caractère
+
+
+def test_parse_keeps_sibling_plugins_when_one_is_null():
+    js = '{"plugins":{"good":{"vulnerabilities":[{"title":"G"}]},"bad":null}}'
+    fs = wpscan.parse(js, "https://ex.com")
+    assert any(f.title.startswith("G") for f in fs)

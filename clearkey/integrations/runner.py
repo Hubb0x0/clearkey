@@ -6,8 +6,31 @@ arguments toujours en liste.
 """
 from __future__ import annotations
 
+import os
+import shlex
 import shutil
 import subprocess
+
+
+def split_args(s: str, windows: bool | None = None) -> list[str]:
+    """Découpe une chaîne d'arguments natifs en liste (pass-through).
+
+    Sur Windows, `shlex` POSIX mange les antislashs des chemins
+    (``C:\\templates`` → ``C:templates``) : on y découpe en mode non-POSIX puis
+    on retire les guillemets entourant chaque token, pour garder les chemins
+    intacts tout en gérant les arguments entre guillemets."""
+    if not s:
+        return []
+    if windows is None:
+        windows = os.name == "nt"
+    if not windows:
+        return shlex.split(s)
+    out = []
+    for tok in shlex.split(s, posix=False):
+        if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in "\"'":
+            tok = tok[1:-1]
+        out.append(tok)
+    return out
 
 
 def resolve(name: str, override: str | None) -> str | None:

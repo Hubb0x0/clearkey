@@ -6,7 +6,6 @@ seuls l'identifiant de template, le nom, la sévérité et l'emplacement ressort
 from __future__ import annotations
 
 import json
-import shlex
 
 from ..model import Finding
 from . import runner
@@ -29,7 +28,9 @@ def parse(stdout: str, root: str) -> list[Finding]:
         if not isinstance(o, dict):
             continue
         tid = o.get("template-id") or o.get("templateID") or "?"
-        info = o.get("info") or {}
+        info = o.get("info")
+        if not isinstance(info, dict):   # schéma variant : info peut être une liste
+            info = {}
         name = info.get("name") or tid
         sev = SEVERITY.get(str(info.get("severity") or "").lower(), "INFO")
         loc = o.get("matched-at") or o.get("host") or root
@@ -43,7 +44,7 @@ def run(root: str, opts) -> tuple[list[Finding], list[str]]:
     `opts.nuclei_bin` résolu (non None)."""
     argv = [opts.nuclei_bin, "-jsonl", "-silent", "-duc",
             "-timeout", str(opts.timeout), "-u", root]
-    argv += shlex.split(opts.nuclei_args or "")
+    argv += runner.split_args(opts.nuclei_args or "")
     if getattr(opts, "delay", 0.0):
         # Débit ~ 1 requête / delay seconde (au moins 1/s), plafond de politesse.
         rate = max(1, int(1.0 / opts.delay)) if opts.delay > 0 else 0
