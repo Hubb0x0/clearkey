@@ -106,3 +106,19 @@ def test_cli_min_confidence_filters_display(monkeypatch, capsys):
     main(["https://a.test", "--i-own-these-assets", "--fast", "--min-confidence", "high"])
     out = capsys.readouterr().out
     assert "haute" in out and "faible" not in out
+
+
+def test_check_reveals_validates_each_key_once(monkeypatch):
+    # une clé vue sur 100 pages ne doit déclencher qu'UNE validation réseau
+    calls = []
+    def fake_detailed(line, get):
+        calls.append(line)
+        return []
+    monkeypatch.setattr(validate, "_detailed", fake_detailed)
+    line = "SENDGRID_API_KEY=SG.abcdef"
+    validate.check_reveals([(f"https://s/p{i}", line, []) for i in range(100)])
+    assert len(calls) == 1
+    # deux clés distinctes = deux validations
+    calls.clear()
+    validate.check_reveals([("u1", "K1", []), ("u2", "K2", []), ("u3", "K1", [])])
+    assert len(calls) == 2

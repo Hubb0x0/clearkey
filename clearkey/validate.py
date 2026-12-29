@@ -251,8 +251,15 @@ def check_reveals(reveals, get=None) -> tuple[list[Finding], list[str]]:
     """À partir des lignes révélées [(source, ligne, ctx)], teste les clés."""
     get = get or _getx
     found, errors, seen = [], [], set()
+    seen_lines = set()
     for entry in reveals:
         where, line = entry[0], entry[1]
+        # Une même clé peut apparaître sur des milliers de pages : on ne la VALIDE
+        # (appel réseau au fournisseur) qu'UNE fois. Le regroupement liste ensuite
+        # tous ses emplacements. Gain décisif avec --check-live sur grandes listes.
+        if line in seen_lines:
+            continue
+        seen_lines.add(line)
         for name, masked, status, scope in _detailed(line, get):
             key = (where, name, masked)
             if key in seen:
