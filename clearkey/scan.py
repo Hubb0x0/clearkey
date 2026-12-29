@@ -37,6 +37,17 @@ class Options:
     # Mode --pages uniquement : rapatrier la puissance du scan profond, 1×/hôte.
     follow_assets: bool = False   # JS même-domaine + source maps + SW/manifest
     probe_host: bool = False      # chemins sensibles + endpoints (actuator/phpinfo…) + exposition
+    # Intégrations externes (Nuclei / WPScan) — auto-activées si binaire présent.
+    nuclei: bool = True           # False = --no-nuclei
+    wpscan: bool = True           # False = --no-wpscan
+    nuclei_bin: str | None = None   # chemin résolu (ou override --nuclei-bin)
+    wpscan_bin: str | None = None
+    nuclei_args: str = ""         # pass-through d'arguments natifs (--nuclei-args)
+    wpscan_args: str = ""
+    nuclei_timeout: int = 300     # temps mur max du processus (s)
+    wpscan_timeout: int = 600
+    integration_workers: int = 4  # processus Nuclei/WPScan simultanés max
+    wpscan_api_token: str = ""    # jeton WPVulnDB (ou $WPSCAN_API_TOKEN)
 
     @classmethod
     def fast(cls, **kw):

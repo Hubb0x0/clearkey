@@ -333,6 +333,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--expand-subdomains", action="store_true",
                    help="découvrir les sous-domaines via Certificate Transparency (crt.sh) "
                         "et les ajouter aux cibles — VOS domaines uniquement")
+    # --- Intégrations externes : Nuclei & WPScan (auto si installés) ---
+    p.add_argument("--no-nuclei", action="store_true", help="ne pas lancer Nuclei")
+    p.add_argument("--no-wpscan", action="store_true", help="ne pas lancer WPScan")
+    p.add_argument("--nuclei-bin", metavar="CHEMIN", help="binaire nuclei (sinon PATH)")
+    p.add_argument("--wpscan-bin", metavar="CHEMIN", help="binaire wpscan (sinon PATH)")
+    p.add_argument("--nuclei-args", default="", metavar="\"…\"",
+                   help="arguments natifs supplémentaires passés à nuclei (pass-through)")
+    p.add_argument("--wpscan-args", default="", metavar="\"…\"",
+                   help="arguments natifs supplémentaires passés à wpscan (pass-through)")
+    p.add_argument("--nuclei-timeout", type=int, default=300,
+                   help="temps mur max du processus nuclei (s)")
+    p.add_argument("--wpscan-timeout", type=int, default=600,
+                   help="temps mur max du processus wpscan (s)")
+    p.add_argument("--integration-workers", type=int, default=4,
+                   help="processus Nuclei/WPScan simultanés max (défaut 4)")
+    p.add_argument("--wpscan-api-token", default="", metavar="JETON",
+                   help="jeton WPVulnDB (sinon $WPSCAN_API_TOKEN)")
+    p.add_argument("--no-cleartext-file", action="store_true",
+                   help="ne pas écrire secrets-en-clair.txt dans --out-dir")
     p.add_argument("--i-own-these-assets", action="store_true",
                    help="confirme sans question que ces actifs vous appartiennent")
     p.add_argument("--quiet", action="store_true",
@@ -439,6 +458,21 @@ def main(argv=None) -> int:
             args.follow_assets = args.probe_host = True
         opts.follow_assets = args.follow_assets
         opts.probe_host = args.probe_host
+
+        # Intégrations externes (Nuclei/WPScan) : mapper les flags puis résoudre
+        # les binaires UNE fois (auto-activées si présentes).
+        opts.nuclei = not args.no_nuclei
+        opts.wpscan = not args.no_wpscan
+        opts.nuclei_bin = args.nuclei_bin
+        opts.wpscan_bin = args.wpscan_bin
+        opts.nuclei_args = args.nuclei_args
+        opts.wpscan_args = args.wpscan_args
+        opts.nuclei_timeout = args.nuclei_timeout
+        opts.wpscan_timeout = args.wpscan_timeout
+        opts.integration_workers = args.integration_workers
+        opts.wpscan_api_token = args.wpscan_api_token
+        from .integrations import resolve_binaries
+        resolve_binaries(opts, emit=lambda m: print(m, file=sys.stderr))
 
         if args.pages:
             mode = "liste de pages (async)" if args.use_async else "liste de pages"
