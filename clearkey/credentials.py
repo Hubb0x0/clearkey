@@ -33,6 +33,32 @@ _VAGUE = re.compile(r"(?:.*\.)?(?:auth_?)?(?:pass|password|passwd|pwd|api_?key|a
 # Noms de variable qui « sentent » le mot de passe/secret (ex. EMAIL_HOST_PASSWORD) :
 # on tente alors de rattacher au fournisseur via le contexte voisin.
 _PWISH = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api_?key)$", re.I)
+
+# Clé « <produit>_api_key » : on en extrait le PRODUIT pour ne pas l'étiqueter au
+# petit bonheur via un hôte mail voisin (ex. TINYMCE_API_KEY classé « SMTP »).
+_API_SUFFIX = re.compile(r"(?i)[._-]?(?:api[._-]?key|api[._-]?secret|apikey|access[._-]?key)$")
+_FRONT_PREFIX = re.compile(r"(?i)^(?:next_public|vite|react_app|vue_app|nuxt_public|gatsby|public)[._-]")
+_GENERIC_BASE = {"", "api", "app", "auth", "access", "client", "service", "secret",
+                 "private", "public", "global", "default", "key", "token", "x",
+                 "my", "env", "conf", "config", "test", "dev", "prod", "staging"}
+_VENDOR_NICE = {"tinymce": "TinyMCE", "recaptcha": "reCAPTCHA", "algolia": "Algolia",
+                "mapbox": "Mapbox", "segment": "Segment", "sentry": "Sentry",
+                "datadog": "Datadog", "amplitude": "Amplitude", "mixpanel": "Mixpanel",
+                "googlemaps": "Google Maps", "gmaps": "Google Maps", "maps": "Google Maps",
+                "pusher": "Pusher", "intercom": "Intercom", "firebase": "Firebase",
+                "openai": "OpenAI", "youtube": "YouTube", "giphy": "Giphy"}
+
+
+def _vendor_base(key: str):
+    """Produit nommé par une clé « <produit>_api_key », sinon None (générique)."""
+    base = _API_SUFFIX.sub("", key)
+    if base == key:                       # pas une clé d'API nommée
+        return None
+    base = _FRONT_PREFIX.sub("", base).strip("._-")
+    low = re.sub(r"[._-]", "", base).lower()
+    if not low or low in _GENERIC_BASE:
+        return None
+    return _VENDOR_NICE.get(low, base)
 _CALL = re.compile(r"""\.login\(\s*["'][^"']+["']\s*,\s*["'](?P<pw>[^"']{4,})["']""")
 _URL = re.compile(r"\b(?P<scheme>[a-z][a-z0-9+.-]*)://[^\s:/@\"']*:(?P<pw>[^\s/@\"']+)@", re.I)
 
@@ -75,7 +101,8 @@ _PUBLIC_PREFIX = re.compile(
 
 _RULE = {"mail": ("SMTP_CREDENTIAL", "Identifiant e-mail en clair"),
          "sms": ("SMS_CREDENTIAL", "Identifiant SMS en clair"),
-         "db": ("DB_CREDENTIAL", "Identifiant de base de données en clair")}
+         "db": ("DB_CREDENTIAL", "Identifiant de base de données en clair"),
+         "api": ("API_KEY_CREDENTIAL", "Clé d'API en clair")}
 
 _HIGH_ENTROPY = re.compile(
     r"""["']([A-Za-z0-9+/_.-]{24,120})["']|[=:]\s*([A-Za-z0-9+/_.-]{24,120})(?:\s|$)""")
@@ -148,19 +175,30 @@ def _match(lines: list[str], i: int, bare: bool):
         value = m["quoted"] or (m["bare"] if bare else None)
         if value and not _PLACEHOLDER.search(value) and not secretscan.is_example(value):
             service = providers.identify(m["key"])
-            # Nom vague OU générique (« email_host_password » → SMTP) : on tente
-            # d'affiner via le contexte voisin (EMAIL_HOST=smtp.sendgrid.net → SendGrid).
-            if (service is None or service[1] in ("SMTP", "service SMS")) \
+            # Fournisseur mail/sms GÉNÉRIQUE + nom vague (« email_host_password ») :
+            # on affine via le contexte voisin (EMAIL_HOST=smtp.sendgrid.net → SendGrid).
+            if service and service[1] in ("SMTP", "service SMS") \
                     and (_VAGUE.fullmatch(m["key"]) or _PWISH.search(m["key"])):
                 service = around() or service
             if service:
                 r, t, p = _named(service, m["key"])
                 return r, t, "medium", p
+            # Service inconnu : classifications spécifiques AVANT tout repli.
             if _DB_KEY.search(m["key"]):
                 r, t, p = _named(("db", "base de données"), m["key"])
                 return r, t, "medium", p
             if re.search(r"(?i)client[_-]?secret", m["key"]):
                 return "OAUTH_CLIENT_SECRET", f"Secret client OAuth en clair : {m['key']}", "medium", ""
+            # Clé « <produit>_api_key » → rattachée à SON produit (pas à un hôte
+            # mail voisin) : évite d'étiqueter p.ex. TINYMCE_API_KEY comme « SMTP ».
+            vendor = _vendor_base(m["key"])
+            if vendor is not None:
+                r, t, p = _named(("api", vendor), m["key"])
+                return r, t, "medium", p
+            # Nom vraiment vague (api_key/token/secret/password seuls) : contexte voisin.
+            if (_VAGUE.fullmatch(m["key"]) or _PWISH.search(m["key"])) and (svc := around()):
+                r, t, p = _named(svc, m["key"])
+                return r, t, "medium", p
             return "PLAINTEXT_CREDENTIAL", f"Identifiant en clair : {m['key']}", "medium", ""
     m = _CALL.search(line)
     if m and not _PLACEHOLDER.search(m["pw"]) and (service := around()):

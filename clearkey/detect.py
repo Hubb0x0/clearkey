@@ -17,12 +17,13 @@ _LOW_RULES = {"PUBLIC_ENV_KEY"}
 
 
 def _scan_text(source: str, text: str, bare: bool, add):
+    # Le titre décrit l'identifiant ; l'emplacement (source) est un champ séparé,
+    # affiché par tous les formats — on ne le duplique donc PAS dans le titre.
     for rule, title, conf, prov, line, ctx in credentials.scan_text_lines(text, bare=bare):
         sev = "LOW" if rule in _LOW_RULES else "HIGH"
-        add(Finding(rule, sev, conf, "secret", f"{title} — {source}", source, provider=prov),
-            line, ctx)
+        add(Finding(rule, sev, conf, "secret", title, source, provider=prov), line, ctx)
     for rule, sev, title, line, ctx in secretscan.scan_lines(text):
-        add(Finding(rule, sev, "high", "secret", f"{title} — {source}", source), line, ctx)
+        add(Finding(rule, sev, "high", "secret", title, source), line, ctx)
 
 
 def scan_blob(blob: Blob, reveal: list | None = None) -> list[Finding]:

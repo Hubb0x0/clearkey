@@ -94,3 +94,20 @@ def test_more_key_formats():
 def test_fake_tokens_still_filtered():
     # placeholders et exemples restent écartés (valeur toute en « x » = gabarit)
     assert secretscan.scan_lines("token=GOCSPX-" + "x" * 24) == []
+
+
+# --- classification : clé produit ≠ SMTP, et titre propre -------------------
+def test_vendor_api_key_not_mislabeled_smtp_and_clean_title():
+    txt = ('var cfg = {\n'
+           '  mailHost: "smtp.example.net",\n'            # contexte mail voisin
+           '  TINYMCE_API_KEY: "qa7k2p9mz3z8r4t6w1"\n'    # ne doit PAS devenir SMTP
+           '};')
+    f = scan_blob(Blob("https://site.example/app.js", txt, False))
+    hits = [x for x in f if "TINYMCE_API_KEY" in x.title]
+    assert hits, "clé TinyMCE non détectée"
+    h = hits[0]
+    assert h.rule == "API_KEY_CREDENTIAL" and h.provider == "TinyMCE"
+    assert h.rule != "SMTP_CREDENTIAL"
+    # titre propre : il ne contient jamais l'URL/emplacement (champ séparé)
+    assert "https://site.example/app.js" not in h.title
+    assert all(f2.source not in f2.title for f2 in f)
