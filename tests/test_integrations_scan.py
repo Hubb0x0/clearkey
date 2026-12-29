@@ -32,3 +32,23 @@ def test_run_integrations_bounded(monkeypatch):
     o = S.Options(nuclei_bin="nuclei", wpscan=False, integration_workers=2)
     S.run_integrations([f"https://h{i}.ex" for i in range(10)], o)
     assert live["max"] <= 2
+
+
+def test_scan_joins_integration_thread_even_on_base_exception(monkeypatch):
+    import time
+    import pytest
+    done = {"flag": False}
+
+    def tool(root, opts):
+        time.sleep(0.15)
+        done["flag"] = True
+        return ([], [])
+    monkeypatch.setattr(S, "_integration_tools", lambda opts: [("nuclei", tool)])
+
+    def boom(u, make, opts, reveal, progress):
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(S, "scan_url", boom)
+    o = S.Options(nuclei_bin="nuclei", wpscan=False)
+    with pytest.raises(KeyboardInterrupt):
+        S.scan(["https://ex.com"], o)
+    assert done["flag"] is True   # thread d'intégration joint avant de propager

@@ -176,31 +176,34 @@ def scan(urls: list[str], opts: Options,
             integ["r"] = run_integrations(roots, opts, progress)
         integ_thread = threading.Thread(target=_bg, daemon=True)
         integ_thread.start()
-    with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
-        jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress)) for u in urls]
-        for u, fut in jobs:
-            try:
-                f, e = fut.result()
-                findings += f
-                errors += e
-            except Exception as ex:
-                errors.append(f"{u} : erreur inattendue {type(ex).__name__} : {ex}")
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
+            jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress)) for u in urls]
+            for u, fut in jobs:
+                try:
+                    f, e = fut.result()
+                    findings += f
+                    errors += e
+                except Exception as ex:
+                    errors.append(f"{u} : erreur inattendue {type(ex).__name__} : {ex}")
+                if checkpoint:
+                    try:
+                        checkpoint(list(findings))   # rapport partiel au fil de l'eau
+                    except Exception:
+                        pass
+    finally:
+        # Toujours joindre le thread d'intégration (même sur sortie anormale type
+        # Ctrl-C) : sinon les processus nuclei/wpscan enfants resteraient orphelins.
+        if integ_thread is not None:
+            integ_thread.join()
+            f, e = integ.get("r", ([], []))
+            findings += f
+            errors += e
             if checkpoint:
                 try:
-                    checkpoint(list(findings))   # rapport partiel au fil de l'eau
+                    checkpoint(list(findings))
                 except Exception:
                     pass
-    # Rapatrie les résultats d'intégration (elles ont tourné pendant le scan).
-    if integ_thread is not None:
-        integ_thread.join()
-        f, e = integ.get("r", ([], []))
-        findings += f
-        errors += e
-        if checkpoint:
-            try:
-                checkpoint(list(findings))
-            except Exception:
-                pass
     if opts.check_live and reveal:
         if progress:
             try:

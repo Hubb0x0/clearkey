@@ -43,3 +43,29 @@ def test_parse_keeps_sibling_plugins_when_one_is_null():
     js = '{"plugins":{"good":{"vulnerabilities":[{"title":"G"}]},"bad":null}}'
     fs = wpscan.parse(js, "https://ex.com")
     assert any(f.title.startswith("G") for f in fs)
+
+
+def test_run_surfaces_real_error_even_with_findings(monkeypatch):
+    monkeypatch.setattr(wpscan.runner, "run_tool",
+                        lambda argv, t: (_fx(), "code 1 : boom"))
+
+    class O:
+        wpscan_bin = "wpscan"
+        wpscan_args = ""
+        wpscan_timeout = 600
+        wpscan_api_token = ""
+    fs, errs = wpscan.run("https://ex.com", O())
+    assert fs and errs   # findings gardés ET erreur réelle remontée
+
+
+def test_run_swallows_benign_vuln_found_exit(monkeypatch):
+    monkeypatch.setattr(wpscan.runner, "run_tool",
+                        lambda argv, t: (_fx(), "code 5"))
+
+    class O:
+        wpscan_bin = "wpscan"
+        wpscan_args = ""
+        wpscan_timeout = 600
+        wpscan_api_token = ""
+    fs, errs = wpscan.run("https://ex.com", O())
+    assert fs and not errs   # code 5 = vulnérabilités trouvées, pas une erreur

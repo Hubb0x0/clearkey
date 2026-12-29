@@ -94,7 +94,10 @@ def run(root: str, opts) -> tuple[list[Finding], list[str]]:
     argv += runner.split_args(opts.wpscan_args or "")
     stdout, err = runner.run_tool(argv, opts.wpscan_timeout)
     findings = parse(stdout, root)
-    # WPScan sort en code non nul quand il TROUVE des vulnérabilités : si on a
-    # parsé des findings, on n'escalade pas l'erreur.
-    errors = [f"wpscan {root} : {err}"] if (err and not findings) else []
+    # WPScan sort en CODE 5 quand il TROUVE des vulnérabilités : c'est normal, on
+    # ne l'escalade pas. Toute AUTRE erreur (timeout, coupure en cours de scan,
+    # binaire absent…) est remontée MÊME si des findings ont déjà été parsés —
+    # sinon une erreur réelle serait masquée par un résultat partiel.
+    benign = bool(err) and err.startswith("code 5")
+    errors = [f"wpscan {root} : {err}"] if (err and not benign) else []
     return findings, errors
