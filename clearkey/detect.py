@@ -39,7 +39,10 @@ def scan_blob(blob: Blob, reveal: list | None = None) -> list[Finding]:
         seen.add(f.key)
         findings.append(f)
         if reveal is not None and line:
-            reveal.append((blob.source, line, ctx))
+            # On attache la gravité/le fournisseur/le titre à la ligne révélée pour
+            # que l'affichage --show-secrets puisse TRIER (vrais secrets d'abord,
+            # jetons publics à part). validate.check_reveals n'utilise que [0] et [1].
+            reveal.append((blob.source, line, ctx, f.severity, f.provider, f.title))
 
     _scan_text(blob.source, blob.text, blob.bare, add)
 

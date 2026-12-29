@@ -91,18 +91,53 @@ def _confirm_ownership(args) -> None:
                             "(à n'utiliser que pour VOS actifs)")
 
 
+_SEV_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+_SEV_TAG = {"CRITICAL": "CRITIQUE", "HIGH": "ÉLEVÉ", "MEDIUM": "MOYEN",
+            "LOW": "PUBLIC", "INFO": "INFO"}
+
+
 def _print_cleartext(reveal: list) -> None:
     print("\nSECRETS EN CLAIR (écran uniquement — ne partagez pas cet affichage)", file=sys.stderr)
     if not reveal:
         print("  aucun", file=sys.stderr)
-    seen = set()
-    for where, line, ctx in reveal:
-        if (where, line) in seen:
-            continue
-        seen.add((where, line))
-        print(f"  {where}\n    {line}", file=sys.stderr)
-        for c in ctx:
-            print(f"      · {c}", file=sys.stderr)
+        return
+    # Regroupe par (emplacement, ligne) ; garde la gravité la plus forte vue pour
+    # cette ligne et fusionne les contextes. (tuple rétro-compatible : [0]=source,
+    # [1]=ligne, [2]=ctx, puis [3]=gravité, [4]=fournisseur, [5]=titre.)
+    agg: dict = {}
+    for entry in reveal:
+        where, line = entry[0], entry[1]
+        ctx = entry[2] if len(entry) > 2 else []
+        sev = entry[3] if len(entry) > 3 else "HIGH"
+        prov = entry[4] if len(entry) > 4 else ""
+        rank = _SEV_RANK.get(sev, 1)
+        cur = agg.get((where, line))
+        if cur is None or rank < cur["rank"]:
+            agg[(where, line)] = {"rank": rank, "sev": sev, "prov": prov, "ctx": list(ctx)}
+        else:
+            for c in ctx:
+                if c not in cur["ctx"]:
+                    cur["ctx"].append(c)
+    rows = sorted(((w, l, v) for (w, l), v in agg.items()),
+                  key=lambda it: (it[2]["rank"], it[0]))
+    reels = [r for r in rows if r[2]["rank"] <= 2]     # CRITIQUE / ÉLEVÉ / MOYEN
+    publics = [r for r in rows if r[2]["rank"] >= 3]    # jetons publics (LOW/INFO)
+
+    def _bloc(titre: str, items: list) -> None:
+        print(f"\n  — {titre} —", file=sys.stderr)
+        if not items:
+            print("    (aucun)", file=sys.stderr)
+            return
+        for where, line, v in items:
+            tag = _SEV_TAG.get(v["sev"], v["sev"])
+            label = f"[{tag}] {v['prov']}".rstrip()
+            print(f"  {label}  {where}", file=sys.stderr)
+            print(f"      {line}", file=sys.stderr)
+            for c in v["ctx"]:
+                print(f"        · {c}", file=sys.stderr)
+
+    _bloc(f"/!\\ VRAIS SECRETS A TRAITER ({len(reels)})", reels)
+    _bloc(f"jetons publics - sans gravite ({len(publics)})", publics)
 
 
 def _write_reports(out_dir: str, findings: list, errors: list) -> list:

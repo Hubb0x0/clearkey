@@ -26,7 +26,7 @@ def test_scan_url_end_to_end_no_value_leak():
     # la valeur du secret n'apparaît dans AUCUN titre/source de finding
     assert all(SECRET not in f.title and SECRET not in f.source for f in findings)
     # mais elle est disponible dans le canal reveal (écran uniquement)
-    assert any(SECRET in line for _s, line, _c in reveal)
+    assert any(SECRET in entry[1] for entry in reveal)
 
 
 def test_fast_mode_skips_heavy_sources():
