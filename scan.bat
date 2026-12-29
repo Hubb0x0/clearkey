@@ -30,6 +30,20 @@ if /i "%OWN%"=="y"   goto ok
 echo Annule. & pause & exit /b 1
 :ok
 
+rem --- Preferer le FLUX FILTRE clearkey s'il existe a cote du fichier choisi --
+rem Le generateur d'URL ecrit deux fichiers : urls.txt (TOUT le brut) et
+rem clearkey-feed.txt (liste reduite/diverse/« risque d'abord »). On prend
+rem toujours le flux filtre quand il est la : bien plus rapide et meilleur signal.
+if exist "%TARGETS%" (
+  for %%F in ("%TARGETS%") do ( set "TDIR=%%~dpF" & set "TNAME=%%~nxF" )
+  if /i not "!TNAME!"=="clearkey-feed.txt" (
+    if exist "!TDIR!clearkey-feed.txt" (
+      echo Flux filtre detecte -^> clearkey-feed.txt ^(au lieu de !TNAME!^).
+      set "TARGETS=!TDIR!clearkey-feed.txt"
+    )
+  )
+)
+
 rem --- Horodatage fiable via Python ------------------------------------------
 for /f %%i in ('%PY% -c "import datetime;print(datetime.datetime.now().strftime('%%Y%%m%%d-%%H%%M%%S'))"') do set "STAMP=%%i"
 set "OUT=resultats\%STAMP%"
