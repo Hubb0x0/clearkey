@@ -59,8 +59,12 @@ echo   Tu choisiras un mot de passe (demande 2 fois, invisible a l'ecran).
 echo   GARDE-le : sans lui, le coffre est IRRECUPERABLE.
 echo ============================================================
 echo.
+set "SUB="
+set /p "WANTSUB=Explorer aussi les sous-domaines via crt.sh ? (oui/non) [non] "
+if /i "!WANTSUB!"=="oui" set "SUB=--expand-subdomains"
+if /i "!WANTSUB!"=="o"   set "SUB=--expand-subdomains"
 set "PYTHONPATH=."
-%PY% -m clearkey %TARGETS% %MODE% --thorough --show-secrets --vault "!VAULT!" --i-own-these-assets
+%PY% -m clearkey %TARGETS% %MODE% --thorough %SUB% --show-secrets --vault "!VAULT!" --i-own-these-assets
 set "RC=%ERRORLEVEL%"
 echo.
 echo Pour rouvrir ce coffre plus tard :  ouvrir-coffre.bat "!VAULT!"

@@ -330,6 +330,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--thorough", action="store_true",
                    help="avec --pages : raccourci pour --follow-assets + --probe-host "
                         "(couverture maximale ; un peu plus lent)")
+    p.add_argument("--expand-subdomains", action="store_true",
+                   help="découvrir les sous-domaines via Certificate Transparency (crt.sh) "
+                        "et les ajouter aux cibles — VOS domaines uniquement")
     p.add_argument("--i-own-these-assets", action="store_true",
                    help="confirme sans question que ces actifs vous appartiennent")
     p.add_argument("--quiet", action="store_true",
@@ -393,6 +396,26 @@ def main(argv=None) -> int:
             from .bulk import hosts as _hosts
             targets = _hosts(targets)
         _confirm_ownership(args)
+
+        # Découverte passive de sous-domaines (crt.sh) → élargit les cibles.
+        if args.expand_subdomains:
+            from . import discover
+            from .http import Http, host_of, normalize
+            dcli = Http(timeout=args.timeout)
+            try:
+                extra = discover.expand(targets, dcli, host_of, normalize)
+            finally:
+                try:
+                    dcli.close()
+                except Exception:
+                    pass
+            if extra:
+                print(f"crt.sh : +{len(extra)} sous-domaine(s) ajouté(s) aux cibles",
+                      file=sys.stderr)
+                targets = targets + extra
+            else:
+                print("crt.sh : aucun sous-domaine ajouté "
+                      "(service injoignable ou rien trouvé)", file=sys.stderr)
 
         workers = _auto_workers(args, targets)
         bucket_kw = dict(bucket_aggressive=args.bucket_aggressive,

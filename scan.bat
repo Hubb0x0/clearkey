@@ -61,8 +61,12 @@ if exist "%TARGETS%" (
   echo Liste de !N! URL -^> mode page par page ^(async, 1 requete par URL, sans Wayback^).
 )
 
+set "SUB="
+set /p "WANTSUB=Explorer aussi les sous-domaines via crt.sh ? (oui/non) [non] "
+if /i "!WANTSUB!"=="oui" set "SUB=--expand-subdomains"
+if /i "!WANTSUB!"=="o"   set "SUB=--expand-subdomains"
 set "PYTHONPATH=."
-%PY% -m clearkey %TARGETS% %MODE% --thorough --check-live --i-own-these-assets --out-dir "%OUT%"
+%PY% -m clearkey %TARGETS% %MODE% --thorough %SUB% --check-live --i-own-these-assets --out-dir "%OUT%"
 set "RC=%ERRORLEVEL%"
 
 if exist "%OUT%\rapport.html" (

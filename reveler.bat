@@ -56,8 +56,12 @@ echo   SECRETS EN CLAIR : ECRAN UNIQUEMENT - NE PAS PARTAGER
 echo   Rien n'est ecrit sur disque. Ferme cette fenetre apres.
 echo ============================================================
 echo.
+set "SUB="
+set /p "WANTSUB=Explorer aussi les sous-domaines via crt.sh ? (oui/non) [non] "
+if /i "!WANTSUB!"=="oui" set "SUB=--expand-subdomains"
+if /i "!WANTSUB!"=="o"   set "SUB=--expand-subdomains"
 set "PYTHONPATH=."
-%PY% -m clearkey %TARGETS% %MODE% --thorough --show-secrets --i-own-these-assets
+%PY% -m clearkey %TARGETS% %MODE% --thorough %SUB% --show-secrets --i-own-these-assets
 set "RC=%ERRORLEVEL%"
 echo.
 pause
