@@ -41,11 +41,13 @@ if exist "%TARGETS%" (
   )
 )
 
-rem --- Grande liste ? -> mode page par page + async (rapide, poli) -----------
+rem --- Fichier de pages -> TOUJOURS mode page par page + async (1 GET/URL) ---
+rem Une liste d'URL est deja ciblee : pas de crawl ni Wayback (sinon tres lent).
 set "MODE="
 if exist "%TARGETS%" (
   for /f %%n in ('%PY% -c "import sys;print(sum(1 for l in open(sys.argv[1],encoding='utf-8',errors='replace') if l.strip() and not l.lstrip().startswith('#')))" "%TARGETS%"') do set "N=%%n"
-  if !N! GTR 1000 ( set "MODE=--pages --async" & echo Grande liste detectee ^(!N! URL^) -^> mode page par page ^(async^). )
+  set "MODE=--pages --async"
+  echo Liste de !N! URL -^> mode page par page ^(async, 1 requete par URL, sans Wayback^).
 )
 
 echo.

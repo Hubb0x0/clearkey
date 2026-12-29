@@ -48,11 +48,17 @@ rem --- Horodatage fiable via Python ------------------------------------------
 for /f %%i in ('%PY% -c "import datetime;print(datetime.datetime.now().strftime('%%Y%%m%%d-%%H%%M%%S'))"') do set "STAMP=%%i"
 set "OUT=resultats\%STAMP%"
 
-rem --- Grande liste ? -> mode page par page + async (rapide, poli, sans re-crawl)
+rem --- Fichier de pages -> TOUJOURS mode page par page + async --------------
+rem Une liste d'URL est deja ciblee (1 page = 1 cible) : on fait 1 GET par URL,
+rem SANS crawl ni Wayback ni buckets. Explorer chaque URL comme un site entier
+rem (mode par defaut) ferait des milliers de requetes lentes vers archive.org,
+rem meme pour quelques centaines d'URL. Les arguments URL directs, eux, gardent
+rem le mode exhaustif (exploration d'un site).
 set "MODE="
 if exist "%TARGETS%" (
   for /f %%n in ('%PY% -c "import sys;print(sum(1 for l in open(sys.argv[1],encoding='utf-8',errors='replace') if l.strip() and not l.lstrip().startswith('#')))" "%TARGETS%"') do set "N=%%n"
-  if !N! GTR 1000 ( set "MODE=--pages --async" & echo Grande liste detectee ^(!N! URL^) -^> mode page par page ^(async^). )
+  set "MODE=--pages --async"
+  echo Liste de !N! URL -^> mode page par page ^(async, 1 requete par URL, sans Wayback^).
 )
 
 set "PYTHONPATH=."
