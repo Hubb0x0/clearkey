@@ -62,7 +62,7 @@ if exist "%TARGETS%" (
 )
 
 set "PYTHONPATH=."
-%PY% -m clearkey %TARGETS% %MODE% --check-live --i-own-these-assets --out-dir "%OUT%"
+%PY% -m clearkey %TARGETS% %MODE% --thorough --check-live --i-own-these-assets --out-dir "%OUT%"
 set "RC=%ERRORLEVEL%"
 
 if exist "%OUT%\rapport.html" (

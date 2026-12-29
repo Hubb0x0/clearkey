@@ -60,7 +60,7 @@ echo   GARDE-le : sans lui, le coffre est IRRECUPERABLE.
 echo ============================================================
 echo.
 set "PYTHONPATH=."
-%PY% -m clearkey %TARGETS% %MODE% --show-secrets --vault "!VAULT!" --i-own-these-assets
+%PY% -m clearkey %TARGETS% %MODE% --thorough --show-secrets --vault "!VAULT!" --i-own-these-assets
 set "RC=%ERRORLEVEL%"
 echo.
 echo Pour rouvrir ce coffre plus tard :  ouvrir-coffre.bat "!VAULT!"

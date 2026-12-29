@@ -57,7 +57,7 @@ echo   Rien n'est ecrit sur disque. Ferme cette fenetre apres.
 echo ============================================================
 echo.
 set "PYTHONPATH=."
-%PY% -m clearkey %TARGETS% %MODE% --show-secrets --i-own-these-assets
+%PY% -m clearkey %TARGETS% %MODE% --thorough --show-secrets --i-own-these-assets
 set "RC=%ERRORLEVEL%"
 echo.
 pause

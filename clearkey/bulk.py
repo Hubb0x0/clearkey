@@ -146,6 +146,62 @@ def _scan_page_resilient(client, url, reveal, thr, progress=None, host=""):
     return f, e
 
 
+def _host_enrich(cli, first_url, opts, reveal):
+    """En mode --pages, rapatrie la puissance du scan profond UNE fois par hôte,
+    en réutilisant les collecteurs existants (tout en lecture seule) :
+
+    - follow_assets : bundles JS même-domaine + source maps + service workers /
+      manifests (collecteur `pages`, sans crawl de page en page) ;
+    - probe_host    : chemins sensibles (`files`, `exposure`) et endpoints de dump
+      d'environnement (`endpoints` : /actuator/env, phpinfo, _profiler…), plus
+      archive/buckets si activés. C'est là que se trouvent le plus souvent les
+      identifiants SMTP (MAIL_PASSWORD, SMTP_PASS dans .env / dumps d'env).
+
+    Renvoie (findings, errors). Ne lève jamais : un collecteur en échec est ignoré.
+    """
+    from .http import FetchError, root_of, normalize, host_of
+    from .sources import (Ctx, pages as _pages, files as _files,
+                          endpoints as _endpoints, exposure as _exposure,
+                          archive as _archive, buckets as _buckets)
+    url = normalize(first_url)
+    root = root_of(url)
+    try:
+        home = cli.fetch(url, follow=True)
+    except FetchError:
+        home = None
+    ctx = Ctx(root=root, base_url=url, home=home, client=cli,
+              deep=False, max_pages=opts.max_pages, max_snapshots=opts.max_snapshots,
+              mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets,
+              bucket_aggressive=opts.bucket_aggressive,
+              bucket_max_requests=opts.bucket_max_requests,
+              bucket_max_objects=opts.bucket_max_objects)
+    mods = []
+    if getattr(opts, "follow_assets", False):
+        mods.append(_pages)                       # scripts (home) + source maps + SW/manifest
+    if getattr(opts, "probe_host", False):
+        mods += [_files, _endpoints, _exposure]
+        if opts.do_wayback:
+            mods.append(_archive)
+        if opts.do_buckets:
+            mods.append(_buckets)
+    fo, eo = [], []
+    for src in mods:
+        try:
+            blobs, f, e = src.collect(ctx)
+        except Exception as ex:                   # un collecteur ne tue jamais le scan
+            eo.append(f"{src.__name__} sur {host_of(url)} : {type(ex).__name__} : {ex}")
+            continue
+        fo += list(f)
+        for b in blobs:
+            fo += detect.scan_blob(b, reveal)
+        eo += e
+    return fo, eo
+
+
+def _enrich_enabled(opts) -> bool:
+    return bool(getattr(opts, "follow_assets", False) or getattr(opts, "probe_host", False))
+
+
 # --- moteur threads ---------------------------------------------------------
 def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, checkpoint=None):
     """Mode liste de pages (threads). Un hôte = un thread, ses URL en séquentiel
@@ -188,6 +244,14 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
                 _emit(progress, "page", host=host, done=k, total=len(pages), found=found)
             if k % _FLUSH_EVERY == 0:
                 _flush()                      # rapport partiel EN COURS d'hôte
+        if _enrich_enabled(opts) and pages:   # 1×/hôte : assets + chemins sensibles
+            _emit(progress, "host_extra", host=host)
+            xf, xe = _host_enrich(cli, pages[0], opts, reveal)
+            if xf:
+                with lock:
+                    findings.extend(xf)
+            e_all += xe
+            found += len(xf)
         _emit(progress, "host_done", host=host, pages=len(pages), found=found)
         _flush()                              # et à l'hôte terminé
         return e_all
@@ -242,6 +306,12 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
                         checkpoint(list(findings))
                     except Exception:
                         pass
+            if _enrich_enabled(opts) and pages:   # 1×/hôte : assets + chemins sensibles
+                _emit(progress, "host_extra", host=host)
+                xf, xe = await asyncio.to_thread(_host_enrich, cli, pages[0], opts, reveal)
+                findings.extend(xf)
+                errors.extend(xe)
+                found += len(xf)
             _emit(progress, "host_done", host=host, pages=len(pages), found=found)
             if checkpoint:
                 try:

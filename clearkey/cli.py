@@ -45,6 +45,10 @@ def _make_progress():
                 msg = (f"[OK] {host} — {ev.get('pages', 0)} page(s), {n} indice(s)" if n
                        else f" .   {host} — {ev.get('pages', 0)} page(s), aucune valeur")
                 print(msg, file=sys.stderr, flush=True)
+            elif kind == "host_extra":
+                print(f"   {host} : recherche approfondie "
+                      f"(assets JS, source maps, chemins sensibles, dumps d'env)...",
+                      file=sys.stderr, flush=True)
             elif kind == "throttle":
                 print(f" ~  {host} coupe la connexion (anti-flood) — "
                       f"pause puis ralentissement de cet hôte...", file=sys.stderr, flush=True)
@@ -317,6 +321,15 @@ def build_parser() -> argparse.ArgumentParser:
                         "(sans re-crawl), groupé par hôte et poli — pour de très grandes listes")
     p.add_argument("--async", dest="use_async", action="store_true",
                    help="avec --pages : ordonnancer les fetches via asyncio (plafond = --workers)")
+    p.add_argument("--follow-assets", action="store_true",
+                   help="avec --pages : suivre les bundles JS même-domaine + source maps "
+                        "+ service workers/manifests (1×/hôte) — plus de clés trouvées")
+    p.add_argument("--probe-host", action="store_true",
+                   help="avec --pages : sonder les chemins sensibles et endpoints de dump "
+                        "d'env (/actuator/env, phpinfo, _profiler, .env, .git, backups…) 1×/hôte")
+    p.add_argument("--thorough", action="store_true",
+                   help="avec --pages : raccourci pour --follow-assets + --probe-host "
+                        "(couverture maximale ; un peu plus lent)")
     p.add_argument("--i-own-these-assets", action="store_true",
                    help="confirme sans question que ces actifs vous appartiennent")
     p.add_argument("--quiet", action="store_true",
@@ -396,6 +409,13 @@ def main(argv=None) -> int:
                            do_wayback=not args.no_wayback, do_buckets=not args.no_buckets,
                            timeout=args.timeout, delay=args.delay, workers=workers,
                            check_live=args.check_live, **bucket_kw)
+
+        # Couverture accrue en mode --pages (sans effet ailleurs : le scan profond
+        # fait déjà tout ça). --thorough = les deux.
+        if args.thorough:
+            args.follow_assets = args.probe_host = True
+        opts.follow_assets = args.follow_assets
+        opts.probe_host = args.probe_host
 
         if args.pages:
             mode = "liste de pages (async)" if args.use_async else "liste de pages"

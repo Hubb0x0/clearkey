@@ -34,6 +34,9 @@ class Options:
     delay: float = 0.0
     workers: int = 4
     check_live: bool = False
+    # Mode --pages uniquement : rapatrier la puissance du scan profond, 1×/hôte.
+    follow_assets: bool = False   # JS même-domaine + source maps + SW/manifest
+    probe_host: bool = False      # chemins sensibles + endpoints (actuator/phpinfo…) + exposition
 
     @classmethod
     def fast(cls, **kw):
