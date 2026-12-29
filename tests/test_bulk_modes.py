@@ -34,7 +34,8 @@ def test_scan_pages_threads_fetches_each_once_no_crawl():
     opts = Options(workers=4)
     findings, errors, _ = bulk.scan_pages(urls, opts, reveal=[], client_factory=lambda: client)
     # exactement 3 fetches (une par URL), aucun chemin deviné en plus
-    assert [u for u, _m in client.calls] == urls
+    # (ordre indépendant : les hôtes sont traités en parallèle)
+    assert sorted(u for u, _m in client.calls) == sorted(urls)
     assert any(f.rule == "SMTP_CREDENTIAL" for f in findings)
     # aucune valeur de secret dans les findings
     assert all(SECRET not in f.title and SECRET not in f.source for f in findings)
@@ -58,4 +59,5 @@ def test_scan_pages_async_same_results_as_threads():
     f_thr, _, _ = bulk.scan_pages(urls, Options(workers=4), reveal=[], client_factory=lambda: c1)
     f_asy, _, _ = bulk.scan_pages_async(urls, Options(workers=4), reveal=[], client_factory=lambda: c2)
     assert {f.rule for f in f_thr} == {f.rule for f in f_asy}
-    assert [u for u, _m in c2.calls] == urls           # chaque URL une fois
+    # chaque URL fetchée une fois (ordre indépendant : hôtes en parallèle)
+    assert sorted(u for u, _m in c2.calls) == sorted(urls)
