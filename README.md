@@ -117,6 +117,14 @@ elle ne s'affiche qu'à l'écran via `--show-secrets`.
   `SMTP_URL`, bloc **Django** (`EMAIL_HOST`/`EMAIL_HOST_USER`/`EMAIL_HOST_PASSWORD`),
   objet **Nodemailer** (`auth:{user,pass}`) — rattachés au fournisseur via l'hôte.
 - **SES** : nom d'utilisateur SMTP Amazon SES (clé IAM `AKIA…`) en contexte mail.
+- **Bases de données** : chaînes de connexion `postgres://`, `mysql://`,
+  `mongodb(+srv)://`, `redis://`, `amqp://`… (user:pass@host), paramètres JDBC,
+  et variables `DB_PASSWORD`/`POSTGRES_PASSWORD`… → `DB_CREDENTIAL`.
+- **Basic-Auth & sessions** : en-tête `Authorization: Basic/Bearer …`, jetons de
+  session (`sessionid=`, `connect.sid`, `PHPSESSID`…).
+- **OAuth** : secret client Google (`GOCSPX-…`), paires `client_secret`.
+- **Autres plateformes** : Slack app, Discord, Telegram, Hugging Face, Databricks,
+  Doppler, Linear, Notion, Grafana Cloud, Firebase FCM, PyPI…
 - **Nom + contexte voisin** (user/host/port/service autour de la valeur).
 - **Entropie de Shannon** pour les clés sans format fixe, uniquement dans les
   fichiers de config, près d'un contexte key/secret/token/mail/smtp/sms.

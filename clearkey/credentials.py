@@ -34,7 +34,24 @@ _VAGUE = re.compile(r"(?:.*\.)?(?:auth_?)?(?:pass|password|passwd|pwd|api_?key|a
 # on tente alors de rattacher au fournisseur via le contexte voisin.
 _PWISH = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api_?key)$", re.I)
 _CALL = re.compile(r"""\.login\(\s*["'][^"']+["']\s*,\s*["'](?P<pw>[^"']{4,})["']""")
-_URL = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@\"']+:(?P<pw>[^\s/@\"']+)@", re.I)
+_URL = re.compile(r"\b(?P<scheme>[a-z][a-z0-9+.-]*)://[^\s:/@\"']*:(?P<pw>[^\s/@\"']+)@", re.I)
+
+# Bases de données : schéma d'URL de connexion → moteur.
+_DB_SCHEMES = {
+    "postgres": "PostgreSQL", "postgresql": "PostgreSQL", "mysql": "MySQL",
+    "mariadb": "MariaDB", "mongodb": "MongoDB", "mongodb+srv": "MongoDB",
+    "redis": "Redis", "rediss": "Redis", "amqp": "RabbitMQ", "amqps": "RabbitMQ",
+    "mssql": "SQL Server", "sqlserver": "SQL Server", "clickhouse": "ClickHouse",
+    "cockroachdb": "CockroachDB", "cassandra": "Cassandra", "couchbase": "Couchbase",
+    "couchbases": "Couchbase", "oracle": "Oracle", "db2": "Db2",
+}
+# Nom de variable de mot de passe de base de données (ex. DB_PASSWORD, PGPASSWORD).
+_DB_KEY = re.compile(
+    r"(?i)(?:^|[\W_])(?:pg|postgres|postgresql|mysql|mariadb|mongo(?:db)?|redis|rabbitmq|"
+    r"amqp|mssql|sqlserver|clickhouse|cockroach|cassandra|couchbase|oracle|db|database)"
+    r"_?(?:password|passwd|pwd|pass)$")
+# Mot de passe en paramètre d'une URL JDBC (jdbc:mysql://… ?password=… ou ;password=…).
+_JDBC = re.compile(r"(?i)jdbc:(?P<engine>[a-z0-9]+):.*?[?;&](?:password|pwd)=(?P<pw>[^&;\s\"']{4,})")
 
 # Chaînes de connexion / DSN SMTP : MAILER_DSN (Symfony), EMAIL_URL, SMTP_URL…
 # Couvre les DSN « transport » (sendgrid+api://KEY@default, ses+smtp://…) ET les
@@ -57,7 +74,8 @@ _PUBLIC_PREFIX = re.compile(
         ["']?(?P<val>[A-Za-z0-9+/_.=-]{16,})""")
 
 _RULE = {"mail": ("SMTP_CREDENTIAL", "Identifiant e-mail en clair"),
-         "sms": ("SMS_CREDENTIAL", "Identifiant SMS en clair")}
+         "sms": ("SMS_CREDENTIAL", "Identifiant SMS en clair"),
+         "db": ("DB_CREDENTIAL", "Identifiant de base de données en clair")}
 
 _HIGH_ENTROPY = re.compile(
     r"""["']([A-Za-z0-9+/_.-]{24,120})["']|[=:]\s*([A-Za-z0-9+/_.-]{24,120})(?:\s|$)""")
@@ -106,6 +124,13 @@ def _match(lines: list[str], i: int, bare: bool):
                     "Identifiant SMTP Amazon SES en clair (nom d'utilisateur = clé IAM)",
                     "high", "Amazon SES")
 
+    # Mot de passe en paramètre JDBC (jdbc:mysql://… ?password=…).
+    mj = _JDBC.search(line)
+    if mj and not _PLACEHOLDER.search(mj["pw"]):
+        name = _DB_SCHEMES.get(mj["engine"].lower(), "base de données")
+        r, t, p = _named(("db", name), "mot de passe JDBC")
+        return r, t, "high", p
+
     # DSN / chaîne de connexion SMTP (Symfony MAILER_DSN, EMAIL_URL, SMTP_URL…).
     md = _DSN.search(line)
     if md:
@@ -131,16 +156,25 @@ def _match(lines: list[str], i: int, bare: bool):
             if service:
                 r, t, p = _named(service, m["key"])
                 return r, t, "medium", p
+            if _DB_KEY.search(m["key"]):
+                r, t, p = _named(("db", "base de données"), m["key"])
+                return r, t, "medium", p
+            if re.search(r"(?i)client[_-]?secret", m["key"]):
+                return "OAUTH_CLIENT_SECRET", f"Secret client OAuth en clair : {m['key']}", "medium", ""
             return "PLAINTEXT_CREDENTIAL", f"Identifiant en clair : {m['key']}", "medium", ""
     m = _CALL.search(line)
     if m and not _PLACEHOLDER.search(m["pw"]) and (service := around()):
         r, t, p = _named(service, "login(...)")
         return r, t, "medium", p
     m = _URL.search(line)
-    if m and not _PLACEHOLDER.search(m["pw"]):
-        if m[0].lower().startswith("smtp"):
+    if m and not _PLACEHOLDER.search(m["pw"]) and not secretscan.is_example(m["pw"]):
+        scheme = m["scheme"].lower()
+        if scheme.startswith("smtp"):
             r, t, p = _named(("mail", "SMTP"), "mot de passe dans une URL")
             return r, t, "medium", p
+        if scheme in _DB_SCHEMES:
+            r, t, p = _named(("db", _DB_SCHEMES[scheme]), f"URL de connexion {scheme}://…")
+            return r, t, "high", p
         return "PLAINTEXT_CREDENTIAL", "Mot de passe en clair dans une URL", "medium", ""
     # Variable à préfixe public baqué au build (livrée au navigateur).
     m = _PUBLIC_PREFIX.search(line)
