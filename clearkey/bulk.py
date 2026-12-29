@@ -32,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 _FLUSH_EVERY = 300
 
 from . import detect, validate
-from .http import FetchError, Http, host_of, normalize
+from .http import FetchError, Http, host_of, normalize, root_of
 from .model import dedupe
 from .sources import Blob
 
@@ -201,6 +201,32 @@ def _enrich_enabled(opts) -> bool:
     return bool(getattr(opts, "follow_assets", False) or getattr(opts, "probe_host", False))
 
 
+def _integration_sem(opts):
+    """Sémaphore partagé (ou None si aucune intégration active) : plafonne les
+    processus Nuclei/WPScan simultanés sur l'ENSEMBLE des hôtes du run."""
+    from . import scan as _scan
+    if _scan._integration_tools(opts):
+        return threading.Semaphore(max(1, getattr(opts, "integration_workers", 4)))
+    return None
+
+
+def _host_integrations(root, opts, sem):
+    """Lance les intégrations activées sur UN hôte, chacune bornée par le
+    sémaphore partagé `sem`. Renvoie (findings, errors). Ne lève jamais."""
+    from . import scan as _scan
+    fo, eo = [], []
+    for name, fn in _scan._integration_tools(opts):
+        with sem:
+            try:
+                f, e = fn(root, opts)
+            except Exception as ex:
+                eo.append(f"{name} {root} : {type(ex).__name__} : {ex}")
+                continue
+        fo += f
+        eo += e
+    return fo, eo
+
+
 # --- moteur threads ---------------------------------------------------------
 def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, checkpoint=None):
     """Mode liste de pages (threads). Un hôte = un thread, ses URL en séquentiel
@@ -216,6 +242,7 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
     groups = group_by_host(urls)
     findings, errors = [], []
     lock = threading.Lock()   # findings partagé entre threads d'hôtes
+    integ_sem = _integration_sem(opts)   # None si Nuclei/WPScan inactifs
 
     def _flush():
         if not checkpoint:
@@ -251,6 +278,14 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
                     findings.extend(xf)
             e_all += xe
             found += len(xf)
+        if integ_sem is not None and pages:   # Nuclei/WPScan 1×/hôte, bornés
+            _emit(progress, "host_integrations", host=host)
+            gf, ge = _host_integrations(root_of(pages[0]), opts, integ_sem)
+            if gf:
+                with lock:
+                    findings.extend(gf)
+            e_all += ge
+            found += len(gf)
         _emit(progress, "host_done", host=host, pages=len(pages), found=found)
         _flush()                              # et à l'hôte terminé
         return e_all
@@ -283,6 +318,7 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
     make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay))
     groups = group_by_host(urls)
     findings, errors = [], []
+    integ_sem = _integration_sem(opts)   # None si Nuclei/WPScan inactifs
 
     async def do_host(host, pages, sem):
         async with sem:                       # plafond global d'hôtes concurrents
@@ -311,6 +347,13 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
                 findings.extend(xf)
                 errors.extend(xe)
                 found += len(xf)
+            if integ_sem is not None and pages:   # Nuclei/WPScan 1×/hôte, bornés
+                _emit(progress, "host_integrations", host=host)
+                gf, ge = await asyncio.to_thread(
+                    _host_integrations, root_of(pages[0]), opts, integ_sem)
+                findings.extend(gf)
+                errors.extend(ge)
+                found += len(gf)
             _emit(progress, "host_done", host=host, pages=len(pages), found=found)
             if checkpoint:
                 try:
