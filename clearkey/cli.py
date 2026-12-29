@@ -9,6 +9,34 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
+
+# Noms d'étapes en clair pour l'affichage en direct.
+_SRC_FR = {"pages": "pages", "files": "fichiers devinés", "endpoints": "endpoints",
+           "exposure": "exposition", "archive": "archive web", "buckets": "buckets cloud"}
+
+
+def _make_progress():
+    """Afficheur d'avancement en direct (thread-safe), sur stderr. Ne montre
+    jamais de valeur de secret : seulement l'hôte, l'étape et un décompte."""
+    lock = threading.Lock()
+
+    def progress(ev):
+        kind, host = ev.get("kind"), ev.get("host", "")
+        with lock:
+            if kind == "start":
+                print(f"▶  {host} — analyse en cours…", file=sys.stderr, flush=True)
+            elif kind == "source" and ev.get("found"):
+                etape = _SRC_FR.get(ev["name"], ev["name"])
+                print(f"   ↳ {host} · {etape} : {ev['found']} indice(s)", file=sys.stderr, flush=True)
+            elif kind == "done":
+                n = ev.get("found", 0)
+                msg = f"✓  {host} — {n} indice(s) en clair" if n else f"·  {host} — aucune valeur en clair"
+                print(msg, file=sys.stderr, flush=True)
+            elif kind == "validate":
+                print(f"🔑 vérification des clés encore actives ({ev.get('count', 0)})…",
+                      file=sys.stderr, flush=True)
+    return progress
 
 from . import __version__, report
 from .model import ClearkeyError, crank
@@ -99,6 +127,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, default=4, help="URL (domaines) analysées en parallèle")
     p.add_argument("--i-own-these-assets", action="store_true",
                    help="confirme sans question que ces actifs vous appartiennent")
+    p.add_argument("--quiet", action="store_true",
+                   help="masquer l'avancement en direct (ne garder que le rapport)")
     p.add_argument("-V", "--version", action="version", version=f"clearkey {__version__}")
     return p
 
@@ -141,7 +171,10 @@ def main(argv=None) -> int:
               + ("mode rapide" if args.fast else "exhaustif"), file=sys.stderr)
         # reveal collecté si on doit valider en direct OU afficher les secrets.
         reveal = [] if (args.check_live or args.show_secrets) else None
-        findings, errors, reveal = scan(targets, opts, reveal=reveal)
+        progress = None if args.quiet else _make_progress()
+        findings, errors, reveal = scan(targets, opts, reveal=reveal, progress=progress)
+        if not args.quiet:
+            print("", file=sys.stderr)  # ligne vide avant le rapport
 
         # filtre de confiance pour l'affichage
         keep = crank(args.min_confidence)

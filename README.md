@@ -75,6 +75,27 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--min-confidence {high,medium,low}` | filtre l'affichage par confiance |
 | `--fail-on {critical,high,medium,low,info,none}` | code de sortie 1 pour la CI |
 | `-f {table,json,html,sarif,junit}` | format de sortie |
+| `--quiet` | masquer l'avancement en direct |
+
+### Affichage en direct
+
+Pendant le scan, clearkey affiche l'avancement **en direct** sur la sortie
+d'erreur (une ligne par hôte, les étapes qui trouvent des indices, puis un
+récapitulatif), par exemple :
+
+```
+▶  exemple.com — analyse en cours…
+   ↳ exemple.com · fichiers devinés : 2 indice(s)
+✓  exemple.com — 3 indice(s) en clair
+·  autre.com — aucune valeur en clair
+🔑 vérification des clés encore actives (3)…
+```
+
+**Aucune valeur de secret n'y apparaît** — seulement l'hôte, l'étape et un
+décompte. L'affichage va sur `stderr`, donc il ne pollue pas le JSON/HTML.
+Les URL de domaines différents sont traitées **en parallèle** par un pool de
+threads (`--workers`, défaut 4) — pas d'`asyncio`, le projet reste 100 % stdlib.
+Ajoutez `--quiet` pour ne garder que le rapport.
 
 ## Ce que chaque finding indique
 

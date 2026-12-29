@@ -44,15 +44,29 @@ class Options:
 
 
 def scan_url(base_url: str, client, opts: Options,
-             reveal: list | None = None) -> tuple[list[Finding], list[str]]:
+             reveal: list | None = None, progress=None) -> tuple[list[Finding], list[str]]:
     """Analyse une URL. `client` est soit un objet Http, soit une FACTORY
     (callable sans argument) qui en fabrique un : chaque hôte reçoit alors son
     propre client, donc le --delay est appliqué PAR HÔTE et aucun état mutable
-    n'est partagé entre threads."""
+    n'est partagé entre threads.
+
+    `progress`, s'il est fourni, est un callable appelé en direct avec un dict
+    décrivant l'avancement (kind: start/source/done). Il ne contient JAMAIS de
+    valeur de secret — seulement l'hôte, l'étape et un décompte d'indices."""
     cli = client() if callable(client) else client
     url = normalize(base_url)
     root = root_of(url)
+    host = host_of(url)
     findings, errors = [], []
+
+    def emit(kind, **kw):
+        if progress:
+            try:
+                progress({"kind": kind, "host": host, "url": url, **kw})
+            except Exception:
+                pass  # l'affichage ne doit jamais casser le scan
+
+    emit("start")
     try:
         home = cli.fetch(url, follow=True)
     except FetchError as e:
@@ -64,26 +78,35 @@ def scan_url(base_url: str, client, opts: Options,
               bucket_aggressive=opts.bucket_aggressive,
               bucket_max_requests=opts.bucket_max_requests,
               bucket_max_objects=opts.bucket_max_objects)
+    total = 0
     for src in SOURCES:
+        name = src.__name__.rsplit(".", 1)[-1]
         try:
             blobs, f, e = src.collect(ctx)
         except Exception as ex:  # un collecteur ne doit jamais tuer le scan
-            errors.append(f"{src.__name__} sur {host_of(url)} : {type(ex).__name__} : {ex}")
+            errors.append(f"{src.__name__} sur {host} : {type(ex).__name__} : {ex}")
+            emit("source", name=name, found=0, error=True)
             continue
-        findings += f
-        errors += e
+        got = list(f)
         for blob in blobs:
-            findings += detect.scan_blob(blob, reveal)
+            got += detect.scan_blob(blob, reveal)
+        findings += got
+        errors += e
+        total += len(got)
+        emit("source", name=name, found=len(got))
+    emit("done", found=total)
     return findings, errors
 
 
 def scan(urls: list[str], opts: Options,
-         reveal: list | None = None) -> tuple[list[Finding], list[str], list | None]:
+         reveal: list | None = None, progress=None) -> tuple[list[Finding], list[str], list | None]:
     """Analyse chaque URL (domaines différents en parallèle) et dédoublonne.
 
     Si `reveal` est fourni (liste), les lignes en clair y sont collectées (pour
     --show-secrets) ; la validation --check-live n'a lieu que si opts.check_live.
-    Renvoie (findings, erreurs, reveal)."""
+    `progress`, s'il est fourni, reçoit en direct l'avancement de chaque URL
+    (voir scan_url) — sans aucune valeur de secret. Renvoie (findings, erreurs,
+    reveal)."""
     # Factory : un client HTTP neuf par hôte (pas d'objet partagé entre threads ;
     # le --delay cadence chaque hôte indépendamment).
     def make_client():
@@ -92,7 +115,7 @@ def scan(urls: list[str], opts: Options,
         reveal = []
     findings, errors = [], []
     with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
-        jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal)) for u in urls]
+        jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress)) for u in urls]
         for u, fut in jobs:
             try:
                 f, e = fut.result()
@@ -101,6 +124,11 @@ def scan(urls: list[str], opts: Options,
             except Exception as ex:
                 errors.append(f"{u} : erreur inattendue {type(ex).__name__} : {ex}")
     if opts.check_live and reveal:
+        if progress:
+            try:
+                progress({"kind": "validate", "count": len(reveal)})
+            except Exception:
+                pass
         vf, ve = validate.check_reveals(reveal)
         findings += vf
         errors += ve

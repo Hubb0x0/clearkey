@@ -72,3 +72,20 @@ def test_same_url_twice_is_deduped(monkeypatch):
     once, _, _ = scan(["https://a.test/"], Options.fast(workers=1))
     twice, _, _ = scan(["https://a.test/", "https://a.test/"], Options.fast(workers=2))
     assert len(twice) == len(once)  # le même actif deux fois ne double pas les findings
+
+
+def test_progress_callback_live_events_no_value_leak():
+    """L'avancement en direct émet start/source/done et ne fuit aucune valeur."""
+    client = FakeHttp(_route)
+    events = []
+    scan_url("https://ex.test/", client, Options.fast(), [], progress=events.append)
+    kinds = [e["kind"] for e in events]
+    assert kinds[0] == "start" and kinds[-1] == "done"
+    assert any(e["kind"] == "source" for e in events)
+    assert all(e.get("host") == "ex.test" for e in events)
+    # aucun événement ne contient la valeur du secret
+    import json
+    assert all(SECRET not in json.dumps(e) for e in events)
+    # le décompte final est un entier positif (des indices ont été trouvés)
+    done = [e for e in events if e["kind"] == "done"][0]
+    assert isinstance(done["found"], int) and done["found"] >= 1
