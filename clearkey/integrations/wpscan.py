@@ -1,0 +1,96 @@
+"""Intégration WPScan : lance le binaire (JSON) et normalise en Finding.
+
+Tolère un JSON vide/invalide/non-WordPress (→ []). Aucune valeur sensible n'est
+recopiée dans un Finding.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shlex
+
+from ..model import Finding
+from . import runner
+
+
+def _cves(v: dict) -> str:
+    refs = (v.get("references") or {}).get("cve") or []
+    return " ".join(f"CVE-{c}" for c in refs) if refs else ""
+
+
+def _severity(v: dict) -> str:
+    """Sévérité depuis un CVSS éventuel, sinon HIGH (une vuln connue est sérieuse)."""
+    cvss = v.get("cvss") or (v.get("references") or {}).get("cvss")
+    try:
+        score = float(cvss.get("score") if isinstance(cvss, dict) else cvss)
+    except (TypeError, ValueError, AttributeError):
+        return "HIGH"
+    if score >= 9.0:
+        return "CRITICAL"
+    if score >= 7.0:
+        return "HIGH"
+    if score >= 4.0:
+        return "MEDIUM"
+    return "LOW"
+
+
+def _vulns_of(container: dict, root: str, out: list) -> None:
+    """`container` = dict nom_composant -> info, ou un seul composant (main_theme)."""
+    if not isinstance(container, dict):
+        return
+    items = container.items() if all(isinstance(x, dict) for x in container.values()) \
+        else [("", container)]
+    for name, comp in items:
+        if not isinstance(comp, dict):
+            continue
+        for v in comp.get("vulnerabilities") or []:
+            if not isinstance(v, dict):
+                continue
+            title = v.get("title") or "Vulnérabilité"
+            cves = _cves(v)
+            full = f"{title} ({cves})" if cves else title
+            src = f"{root} ({name})" if name else root
+            out.append(Finding("WPSCAN:VULN", _severity(v), "high", "vuln",
+                               full, src, provider="WPScan"))
+
+
+def parse(stdout: str, root: str) -> list[Finding]:
+    try:
+        data = json.loads(stdout)
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+    out: list[Finding] = []
+    _vulns_of(data.get("plugins") or {}, root, out)
+    _vulns_of(data.get("themes") or {}, root, out)
+    if isinstance(data.get("main_theme"), dict):
+        _vulns_of({"main_theme": data["main_theme"]}, root, out)
+    for e in data.get("interesting_findings") or []:
+        if not isinstance(e, dict):
+            continue
+        title = e.get("to_s") or e.get("type") or "exposition"
+        out.append(Finding("WPSCAN:EXPOSURE", "MEDIUM", "high", "vuln",
+                           title, e.get("url") or root, provider="WPScan"))
+    users = data.get("users") or {}
+    if users:
+        out.append(Finding("WPSCAN:USERS", "INFO", "high", "vuln",
+                           f"{len(users)} utilisateur(s) énumérable(s)", root,
+                           provider="WPScan"))
+    return out
+
+
+def run(root: str, opts) -> tuple[list[Finding], list[str]]:
+    """Lance WPScan sur `root` et renvoie (findings, errors). Suppose
+    `opts.wpscan_bin` résolu (non None)."""
+    tok = getattr(opts, "wpscan_api_token", "") or os.environ.get("WPSCAN_API_TOKEN", "")
+    argv = [opts.wpscan_bin, "--url", root, "--format", "json", "--no-banner"]
+    if tok:
+        argv += ["--api-token", tok]
+    argv += shlex.split(opts.wpscan_args or "")
+    stdout, err = runner.run_tool(argv, opts.wpscan_timeout)
+    findings = parse(stdout, root)
+    # WPScan sort en code non nul quand il TROUVE des vulnérabilités : si on a
+    # parsé des findings, on n'escalade pas l'erreur.
+    errors = [f"wpscan {root} : {err}"] if (err and not findings) else []
+    return findings, errors
