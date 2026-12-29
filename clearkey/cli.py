@@ -25,27 +25,27 @@ def _make_progress():
         kind, host = ev.get("kind"), ev.get("host", "")
         with lock:
             if kind == "start":
-                print(f"▶  {host} — analyse en cours…", file=sys.stderr, flush=True)
+                print(f">> {host} — analyse en cours...", file=sys.stderr, flush=True)
             elif kind == "source" and ev.get("found"):
                 etape = _SRC_FR.get(ev["name"], ev["name"])
-                print(f"   ↳ {host} · {etape} : {ev['found']} indice(s)", file=sys.stderr, flush=True)
+                print(f"   - {host} / {etape} : {ev['found']} indice(s)", file=sys.stderr, flush=True)
             elif kind == "done":
                 n = ev.get("found", 0)
-                msg = f"✓  {host} — {n} indice(s) en clair" if n else f"·  {host} — aucune valeur en clair"
+                msg = f"[OK] {host} — {n} indice(s) en clair" if n else f" .   {host} — aucune valeur en clair"
                 print(msg, file=sys.stderr, flush=True)
             # --- mode liste de pages (bulk) ---
             elif kind == "host_start":
-                print(f"▶  {host} — {ev.get('pages', 0)} page(s)…", file=sys.stderr, flush=True)
+                print(f">> {host} — {ev.get('pages', 0)} page(s)...", file=sys.stderr, flush=True)
             elif kind == "page":
                 print(f"   {host} : {ev.get('done')}/{ev.get('total')} pages — "
                       f"{ev.get('found', 0)} indice(s)", file=sys.stderr, flush=True)
             elif kind == "host_done":
                 n = ev.get("found", 0)
-                msg = (f"✓  {host} — {ev.get('pages', 0)} page(s), {n} indice(s)" if n
-                       else f"·  {host} — {ev.get('pages', 0)} page(s), aucune valeur")
+                msg = (f"[OK] {host} — {ev.get('pages', 0)} page(s), {n} indice(s)" if n
+                       else f" .   {host} — {ev.get('pages', 0)} page(s), aucune valeur")
                 print(msg, file=sys.stderr, flush=True)
             elif kind == "validate":
-                print(f"🔑 vérification des clés encore actives ({ev.get('count', 0)})…",
+                print(f"[*] vérification des clés encore actives ({ev.get('count', 0)})...",
                       file=sys.stderr, flush=True)
     return progress
 
@@ -161,6 +161,14 @@ def _gate(findings, fail_on: str) -> int:
 
 
 def main(argv=None) -> int:
+    # Filet de sécurité d'encodage : sur une console hérité (cp1252/cp850 sous
+    # Windows), un caractère non représentable ferait planter print(). On remplace
+    # au lieu de planter (sans forcer l'UTF-8, pour garder les accents natifs).
+    for _s in (sys.stdout, sys.stderr):
+        try:
+            _s.reconfigure(errors="replace")
+        except Exception:
+            pass
     args = build_parser().parse_args(argv)
     try:
         targets = _read_targets(args)

@@ -30,7 +30,7 @@ def table(findings: list[Finding], errors: list[str]) -> str:
         st = f.status + (f" · {f.scope}" if f.scope else "")
         status = f" ({st})" if st else ""
         lines.append(f"  {f.severity:<8} {f.confidence:<6} {f.rule}{prov}{status}\n"
-                     f"      {f.title}\n      → {f.source}")
+                     f"      {f.title}\n      -> {f.source}")
     c = counts(findings)
     head = (f"{len(findings)} identifiant(s)/exposition(s)   "
             + "  ".join(f"{s}: {c[s]}" for s in _COUNTS_ORDER))
