@@ -13,7 +13,8 @@ _COUNTS_ORDER = SEVERITIES
 def _as_dict(f: Finding) -> dict:
     return {"rule": f.rule, "severity": f.severity, "confidence": f.confidence,
             "category": f.category, "title": f.title, "source": f.source,
-            "provider": f.provider, "status": f.status, "scope": f.scope, "also": f.also}
+            "provider": f.provider, "status": f.status, "scope": f.scope,
+            "occurrences": f.occurrences, "locations": f.places, "change": f.change}
 
 
 def counts(findings: list[Finding]) -> dict:
@@ -29,8 +30,16 @@ def table(findings: list[Finding], errors: list[str]) -> str:
         prov = f" [{f.provider}]" if f.provider else ""
         st = f.status + (f" · {f.scope}" if f.scope else "")
         status = f" ({st})" if st else ""
-        lines.append(f"  {f.severity:<8} {f.confidence:<6} {f.rule}{prov}{status}\n"
-                     f"      {f.title}\n      -> {f.source}")
+        if f.occurrences > 1:
+            shown = "\n".join(f"         {s}" for s in f.places[:5])
+            if f.occurrences > 5:
+                shown += f"\n         … (+{f.occurrences - 5})"
+            where = f"      -> {f.occurrences} emplacements :\n{shown}"
+        else:
+            where = f"      -> {f.source}"
+        tag = " [nouveau]" if f.change == "new" else ""
+        lines.append(f"  {f.severity:<8} {f.confidence:<6} {f.rule}{prov}{status}{tag}\n"
+                     f"      {f.title}\n{where}")
     c = counts(findings)
     head = (f"{len(findings)} identifiant(s)/exposition(s)   "
             + "  ".join(f"{s}: {c[s]}" for s in _COUNTS_ORDER))
@@ -58,12 +67,19 @@ def to_html(findings: list[Finding], errors: list[str]) -> str:
     rows = []
     for f in findings:
         color = _HTML_COLOR.get(f.severity, "#333")
+        if f.occurrences > 1:
+            shown = "<br>".join(_html.escape(s) for s in f.places[:10])
+            if f.occurrences > 10:
+                shown += f"<br>… (+{f.occurrences - 10})"
+            loc = f"<small>{f.occurrences} emplacements :<br>{shown}</small>"
+        else:
+            loc = f"<small>{_html.escape(f.source)}</small>"
         rows.append(
             f"<tr><td><span class=sev style='background:{color}'>{f.severity}</span></td>"
             f"<td>{f.confidence}</td><td>{_html.escape(f.provider or '—')}</td>"
             f"<td><code>{_html.escape(f.rule)}</code></td>"
             f"<td>{_html.escape(f.status + (' · ' + f.scope if f.scope else '') or '')}</td>"
-            f"<td>{_html.escape(f.title)}<br><small>{_html.escape(f.source)}</small></td></tr>")
+            f"<td>{_html.escape(f.title)}<br>{loc}</td></tr>")
     summary = " · ".join(f"{s}: {c[s]}" for s in _COUNTS_ORDER)
     errs = "".join(f"<li>{_html.escape(e)}</li>" for e in errors)
     return f"""<!DOCTYPE html><html lang=fr><head><meta charset=utf-8>
@@ -100,7 +116,8 @@ def to_sarif(findings: list[Finding], errors: list[str]) -> str:
         "message": {"text": f"{f.title} [confiance: {f.confidence}]"
                             + (f" [statut: {f.status}]" if f.status else "")
                             + (f" [scope: {f.scope}]" if f.scope else "")},
-        "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.source}}}],
+        "locations": [{"physicalLocation": {"artifactLocation": {"uri": s}}}
+                      for s in f.places],
     } for f in findings]
     doc = {"version": "2.1.0",
            "$schema": "https://json.schemastore.org/sarif-2.1.0.json",

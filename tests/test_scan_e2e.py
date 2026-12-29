@@ -60,10 +60,14 @@ def test_workers_parallel_gives_correct_deduped_results(monkeypatch):
     monkeypatch.setattr("clearkey.scan.Http", lambda timeout, delay: FakeHttp(_multi_route))
     opts = Options.fast(workers=4)  # 2 URL, 4 workers > 1
     findings, errors, _ = scan(["https://a.test/", "https://b.test/"], opts)
-    sources = {f.source for f in findings if f.rule == "EXPOSED_FILE"}
-    assert any("a.test" in s for s in sources) and any("b.test" in s for s in sources)
-    # aucun doublon : chaque (rule, title, source) est unique après dedupe
-    keys = [(f.rule, f.title, f.source) for f in findings]
+    # EXPOSED_FILE sur a.test et b.test : regroupé en un finding, 2 emplacements
+    locs = set()
+    for f in findings:
+        if f.rule == "EXPOSED_FILE":
+            locs |= set(f.places)
+    assert any("a.test" in s for s in locs) and any("b.test" in s for s in locs)
+    # chaque (rule, provider, title) est unique après regroupement
+    keys = [(f.rule, f.provider, f.title) for f in findings]
     assert len(keys) == len(set(keys))
 
 

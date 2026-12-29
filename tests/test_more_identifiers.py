@@ -108,6 +108,14 @@ def test_vendor_api_key_not_mislabeled_smtp_and_clean_title():
     h = hits[0]
     assert h.rule == "API_KEY_CREDENTIAL" and h.provider == "TinyMCE"
     assert h.rule != "SMTP_CREDENTIAL"
+    assert h.severity == "LOW"  # clé publique par conception → faible gravité
     # titre propre : il ne contient jamais l'URL/emplacement (champ séparé)
     assert "https://site.example/app.js" not in h.title
     assert all(f2.source not in f2.title for f2 in f)
+
+
+def test_vendor_key_with_object_prefix_maps_to_product():
+    # window.TINYMCE_API_KEY : le préfixe objet ne doit pas masquer le produit
+    f = scan_blob(Blob("https://s/app.js", 'window.TINYMCE_API_KEY="qa7k2p9mz3z8r4";', False))
+    hits = [x for x in f if x.rule == "API_KEY_CREDENTIAL"]
+    assert hits and hits[0].provider == "TinyMCE" and hits[0].severity == "LOW"

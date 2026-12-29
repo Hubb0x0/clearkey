@@ -102,6 +102,17 @@ def _print_cleartext(reveal: list) -> None:
             print(f"      · {c}", file=sys.stderr)
 
 
+def _print_diff(findings: list, fixed: list) -> None:
+    """Résumé de comparaison à la référence (nouveau / inchangé / corrigé)."""
+    new = sum(1 for f in findings if f.change == "new")
+    print(f"\nComparaison à la référence : {new} nouveau(x), "
+          f"{len(findings) - new} inchangé(s), {len(fixed)} corrigé(s)", file=sys.stderr)
+    for rule, prov, title in fixed[:20]:
+        print(f"  corrigé : {title}", file=sys.stderr)
+    if len(fixed) > 20:
+        print(f"  … (+{len(fixed) - 20})", file=sys.stderr)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="clearkey", description=__doc__.splitlines()[0])
     p.add_argument("targets", nargs="*", help="URL(s), ou un fichier .txt (un URL par ligne)")
@@ -133,6 +144,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="n'afficher que les résultats d'au moins cette confiance")
     p.add_argument("--fail-on", choices=_SEV_ORDER + ["none"], default="none",
                    help="code de sortie 1 si un résultat atteint cette sévérité (pour la CI)")
+    p.add_argument("--baseline", metavar="RAPPORT.json",
+                   help="comparer à un rapport JSON antérieur : marquer les findings "
+                        "nouveaux et lister ceux corrigés depuis (suivi des corrections)")
     p.add_argument("--timeout", type=int, default=15, help="secondes par requête")
     p.add_argument("--delay", type=float, default=0.0, help="pause entre requêtes (par hôte)")
     p.add_argument("--workers", type=int, default=4, help="hôtes analysés en parallèle")
@@ -216,6 +230,12 @@ def main(argv=None) -> int:
         if not args.quiet:
             print("", file=sys.stderr)  # ligne vide avant le rapport
 
+        # --baseline : comparer à un rapport antérieur (marque new/same + corrigés)
+        fixed = []
+        if args.baseline:
+            from . import baseline
+            fixed = baseline.annotate(findings, args.baseline)
+
         # filtre de confiance pour l'affichage
         keep = crank(args.min_confidence)
         shown = [f for f in findings if crank(f.confidence) <= keep]
@@ -243,6 +263,8 @@ def main(argv=None) -> int:
                 print(out)
         if args.show_secrets:
             _print_cleartext(reveal or [])
+        if args.baseline:
+            _print_diff(findings, fixed)
         return _gate(findings, args.fail_on)
     except ClearkeyError as e:
         print(f"erreur : {e}", file=sys.stderr)

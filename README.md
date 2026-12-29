@@ -74,6 +74,7 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--show-secrets` | affiche les valeurs à l'écran (refusé avec `-o` ou un format ≠ table) |
 | `--min-confidence {high,medium,low}` | filtre l'affichage par confiance |
 | `--fail-on {critical,high,medium,low,info,none}` | code de sortie 1 pour la CI |
+| `--baseline RAPPORT.json` | comparer à un rapport antérieur : marque les findings **nouveaux**, liste ceux **corrigés** |
 | `-f {table,json,html,sarif,junit}` | format de sortie |
 | `--quiet` | masquer l'avancement en direct |
 | `--by-host` | réduire la liste aux hôtes distincts, scanner chaque **site** une fois (exhaustif) |
@@ -127,9 +128,18 @@ Ajoutez `--quiet` pour ne garder que le rapport.
 ## Ce que chaque finding indique
 
 Sévérité · **confiance** (`high` = format reconnu, `medium` = nom + contexte,
-`low` = entropie) · emplacement · fournisseur (si connu) · statut (avec
+`low` = entropie) · emplacement(s) · fournisseur (si connu) · statut (avec
 `--check-live`). **La valeur du secret n'est jamais incluse** dans un rapport ;
 elle ne s'affiche qu'à l'écran via `--show-secrets`.
+
+- **Un secret, pas une ligne par page** : une même clé vue sur N pages donne
+  **un** finding listant ses N emplacements (regroupement par `règle+fournisseur+titre`).
+- **Gravité selon le contexte** : une clé **publique par conception** (TinyMCE,
+  reCAPTCHA, Mapbox…) est en `LOW` ; un secret **confirmé vivant** (`--check-live`)
+  passe en `CRITICAL`.
+
+La portée et les **limites de chaque détecteur** sont documentées dans
+[`docs/DETECTEURS.md`](docs/DETECTEURS.md) ; la précision/rappel est mesurée en CI.
 
 ## Sources couvertes
 

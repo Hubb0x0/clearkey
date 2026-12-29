@@ -9,7 +9,7 @@ Aucune valeur n'entre dans un Finding ; la ligne en clair part seulement dans
 from __future__ import annotations
 
 from . import credentials, deobfuscate, secretscan
-from .model import Finding
+from .model import Finding, calibrate
 from .sources import Blob
 
 # Règles « publiques par conception » : exposées mais faible gravité.
@@ -21,9 +21,13 @@ def _scan_text(source: str, text: str, bare: bool, add):
     # affiché par tous les formats — on ne le duplique donc PAS dans le titre.
     for rule, title, conf, prov, line, ctx in credentials.scan_text_lines(text, bare=bare):
         sev = "LOW" if rule in _LOW_RULES else "HIGH"
-        add(Finding(rule, sev, conf, "secret", title, source, provider=prov), line, ctx)
+        f = Finding(rule, sev, conf, "secret", title, source, provider=prov)
+        calibrate(f)  # clé publique par conception → LOW dès la détection
+        add(f, line, ctx)
     for rule, sev, title, line, ctx in secretscan.scan_lines(text):
-        add(Finding(rule, sev, "high", "secret", title, source), line, ctx)
+        f = Finding(rule, sev, "high", "secret", title, source)
+        calibrate(f)
+        add(f, line, ctx)
 
 
 def scan_blob(blob: Blob, reveal: list | None = None) -> list[Finding]:

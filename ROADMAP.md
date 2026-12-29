@@ -1,8 +1,12 @@
 # Feuille de route clearkey — vers 10/10
 
-> Ce document est un **plan**, pas du code. Il consigne les améliorations à venir,
-> leur priorité et leurs critères d'acceptation. Rien ici n'est encore implémenté
-> (sauf mention « ✅ déjà fait »).
+> Ce document consigne les améliorations, leur priorité et leurs critères
+> d'acceptation.
+>
+> **État : les 5 chantiers (#1→#5) sont livrés et couverts par des tests.**
+> #1 regroupement par secret · #2 gravité contextuelle · #3 corpus +
+> précision/rappel en CI (plancher 0,95) · #4 `--baseline` (diff) · #5
+> `docs/DETECTEURS.md`. Voir ce dernier pour la portée et les limites par détecteur.
 
 ## Principe directeur
 

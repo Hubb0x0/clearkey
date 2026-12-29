@@ -55,6 +55,7 @@ def _vendor_base(key: str):
     if base == key:                       # pas une clé d'API nommée
         return None
     base = _FRONT_PREFIX.sub("", base).strip("._-")
+    base = re.split(r"[.\[\]]", base)[-1].strip("._-")  # window.TINYMCE -> TINYMCE
     low = re.sub(r"[._-]", "", base).lower()
     if not low or low in _GENERIC_BASE:
         return None
@@ -91,7 +92,10 @@ _DSN = re.compile(
 _AKIA = re.compile(r"\b(AKIA[0-9A-Z]{16})\b")
 _LOGIN = re.compile(r"""(?ix) (?<![a-z]) (?:login|user_?name|user|identifiant|e?mail|access_key_id|account_?sid|auth_?id)
                         ["']? \s* (?:=>|:=|=|:) \s* ["']?[^\s"']""")
-_PLACEHOLDER = re.compile(r"^(?:\$|<|%|\{\{|!|&|\*+$|x+$|(?:true|false|null|none)$)|\$\{|\{\{", re.I)
+_PLACEHOLDER = re.compile(
+    r"^(?:\$|<|%|\{\{|!|&|\*+$|x+$|(?:true|false|null|none)$)|\$\{|\{\{"
+    r"|your[_-]|change[_-]?me|change[_-]?this|changethis|placeholder"
+    r"|replace[_-]?me|redacted|yourdomain", re.I)
 
 # Variables à préfixe public « baqué » au build : la valeur part dans le bundle livré.
 _PUBLIC_PREFIX = re.compile(
