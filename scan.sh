@@ -24,6 +24,12 @@ fi
 read -rp "Confirmes-tu auditer TES propres actifs ? (oui/non) " own
 case "${own,,}" in oui|o|yes|y) ;; *) echo "Annulé."; exit 1 ;; esac
 
+# --- Rappel (non bloquant) : outils externes facultatifs ---------------------
+for t in nuclei wpscan; do
+  command -v "$t" >/dev/null 2>&1 || \
+    echo "Note : '$t' introuvable dans le PATH — installez-le pour l'activer (facultatif)."
+done
+
 STAMP="$("$PY" -c "import datetime;print(datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))")"
 OUT="resultats/$STAMP"
 

@@ -80,6 +80,13 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--by-host` | réduire la liste aux hôtes distincts, scanner chaque **site** une fois (exhaustif) |
 | `--pages` | **mode liste de pages** : fetch exactement chaque URL une fois (sans re-crawl), groupé par hôte et poli |
 | `--async` | avec `--pages` : ordonnancer les fetches via **asyncio** (plafond = `--workers`) |
+| `--no-nuclei` / `--no-wpscan` | ne pas lancer l'outil externe correspondant |
+| `--nuclei-bin` / `--wpscan-bin` | chemin du binaire (sinon cherché dans le PATH) |
+| `--nuclei-args` / `--wpscan-args` | arguments natifs supplémentaires (pass-through intégral) |
+| `--nuclei-timeout` / `--wpscan-timeout` | temps mur max du processus (défaut 300 s / 600 s) |
+| `--integration-workers N` | processus Nuclei/WPScan simultanés max (défaut 4) |
+| `--wpscan-api-token JETON` | jeton WPVulnDB (sinon `$WPSCAN_API_TOKEN`) |
+| `--no-cleartext-file` | ne pas écrire `secrets-en-clair.txt` dans `--out-dir` |
 
 ### Grandes listes d'URL (dizaines de milliers)
 
@@ -135,6 +142,43 @@ décompte. L'affichage va sur `stderr`, donc il ne pollue pas le JSON/HTML.
 Les URL de domaines différents sont traitées **en parallèle** par un pool de
 threads (`--workers`, défaut 4) — pas d'`asyncio`, le projet reste 100 % stdlib.
 Ajoutez `--quiet` pour ne garder que le rapport.
+
+## Outils externes : Nuclei & WPScan
+
+En plus de ses collecteurs natifs, clearkey lance **[Nuclei](https://github.com/projectdiscovery/nuclei)**
+et **[WPScan](https://github.com/wpscanteam/wpscan)** **pendant** la recherche de
+secrets (en parallèle, même scan), et replie leurs résultats dans le rapport
+unifié comme findings de catégorie `vuln` (`NUCLEI:<template>`, `WPSCAN:VULN`…).
+
+- **Installation = prérequis** (pas des paquets pip — clearkey reste zéro-dépendance) :
+  - Nuclei : binaire Go — `go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest`
+    (ou une release). Pensez à `nuclei -update-templates`.
+  - WPScan : gem Ruby — `gem install wpscan`.
+- **Auto-activation** : si le binaire est présent dans le `PATH` (ou donné via
+  `--nuclei-bin`/`--wpscan-bin`), l'outil tourne automatiquement. Absent → il est
+  simplement ignoré (un avertissement sur `stderr`), le reste du scan continue.
+- **Désactivation** : `--no-nuclei` / `--no-wpscan`.
+- **Pass-through intégral** : `--nuclei-args "…"` / `--wpscan-args "…"` passent
+  n'importe quels arguments natifs (y compris l'énumération/brute-force WPScan
+  `--passwords`, `-e u`, etc.). Rien n'est filtré — **vos actifs uniquement**.
+- **Jeton WPScan** : `--wpscan-api-token` ou `$WPSCAN_API_TOKEN` (base WPVulnDB).
+- **Concurrence** : au plus `--integration-workers` (défaut 4) processus à la fois,
+  sur l'ensemble des hôtes ; temps mur borné par `--nuclei-timeout`/`--wpscan-timeout`.
+
+> ⚠️ **Tests actifs.** Contrairement au cœur de clearkey (GET/HEAD, lecture
+> seule), Nuclei et WPScan effectuent des **requêtes actives** contre la cible.
+> Ne les utilisez que sur des actifs que vous possédez. clearkey ne recopie
+> **jamais** les valeurs capturées par Nuclei (`extracted-results`) dans ses
+> findings.
+
+### Secrets en clair → `secrets-en-clair.txt`
+
+Avec `--out-dir`, dès qu'au moins un secret est détecté, clearkey écrit
+`secrets-en-clair.txt` dans le dossier de résultats : un fichier **structuré**
+(vrais secrets d'abord, jetons publics à part) montrant les valeurs **en clair**,
+précédé d'un bandeau d'avertissement. Le fichier est écrit de façon atomique, en
+permissions `0600`, et le dossier `resultats/` est déjà `.gitignore`. Désactivez-le
+avec `--no-cleartext-file`, ou préférez le coffre chiffré (`--vault`).
 
 ## Ce que chaque finding indique
 
@@ -209,7 +253,12 @@ fournisseur = éditer ce JSON (repli intégré si le fichier manque).
 - Lecture seule : uniquement GET/HEAD (une seule requête POST, l'introspection
   GraphQL, sans mutation). Aucune charge destructrice, aucun essai de mot de passe.
 - Vos actifs uniquement (confirmation de propriété).
-- Aucune valeur de secret dans les findings ni les rapports.
+- Aucune valeur de secret dans les findings ni les rapports **structurés**
+  (table/json/html/sarif/junit). Seuls `secrets-en-clair.txt` (opt-out) et le
+  coffre chiffré (`--vault`) contiennent des valeurs.
+- **Exception explicite** : les intégrations `--nuclei`/`--wpscan` sortent de ce
+  cadre lecture seule (requêtes actives) ; auto-activées si installées, bornées et
+  réservées à vos actifs. Voir « Outils externes » ci-dessus.
 
 ## Développement
 
