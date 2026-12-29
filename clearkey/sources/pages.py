@@ -15,7 +15,14 @@ _SCRIPT_SRC = re.compile(rb"""<script[^>]+src\s*=\s*["']?([^"'\s>]+)""", re.I)
 _HREF = re.compile(rb"""href\s*=\s*["']?([^"'\s>#]+)""", re.I)
 _MAP = re.compile(rb"sourceMappingURL=([^\s'\"]+)")
 _ASSET = re.compile(r"\.(png|jpe?g|gif|svg|webp|ico|css|pdf|zip|woff2?)$", re.I)
+# Routes/API et chunks JS cités DANS le JS/HTML → découverte récursive.
+_ROUTE = re.compile(rb"""["'`](/(?:api|v\d+|graphql|gql|rest|internal|auth|oauth|
+                        config|env|settings|account|user|me)[\w/.\-]*)["'`]""", re.X)
+_EXTRA_JS = re.compile(rb"""["'`]((?:/[\w/.\-]*)?(?:_next/static|static/js|assets|
+                           build|dist|chunks)[\w/.\-]*\.js)["'`]""", re.X)
+_CONFIGEXT = re.compile(r"\.(env|ya?ml|ini|cfg|conf|properties|toml|json|txt)(\?|$)", re.I)
 MAX_SCRIPTS = 12
+MAX_ROUTES = 25            # endpoints supplémentaires suivis (bornés)
 # Service workers et manifests : chemins conventionnels.
 WORKERS = ["/sw.js", "/service-worker.js", "/serviceworker.js", "/firebase-messaging-sw.js"]
 MANIFESTS = ["/manifest.json", "/manifest.webmanifest", "/site.webmanifest"]
@@ -57,13 +64,52 @@ def _crawl(ctx: Ctx):
     return pages, scripts[:MAX_SCRIPTS], errors
 
 
+def _grab_map(ctx, mapurl, host, blobs):
+    """Récupère et décode un source map (sourcesContent = code d'origine)."""
+    if not same_host(mapurl, host):
+        return
+    try:
+        raw = ctx.client.fetch(mapurl, follow=True)
+    except FetchError:
+        return
+    if raw.status != 200 or not raw.body:
+        return
+    try:
+        for src in json.loads(raw.body).get("sourcesContent") or []:
+            if src:
+                # code d'origine = du CODE, pas de la config : bare=False, sinon
+                # « token = x » (nom de variable) devient un faux positif.
+                blobs.append(Blob(mapurl, src, False))
+    except (ValueError, AttributeError):
+        blobs.append(Blob(mapurl, raw.body.decode("utf-8", "replace"), False))
+
+
 def collect(ctx: Ctx):
     if ctx.home is None:
         return [], [], []
     blobs, errors = [], []
+    host = host_of(ctx.home.url)
     pages, scripts, errors = _crawl(ctx)
     for url, body in pages:
         blobs.append(Blob(url, body.decode("utf-8", "replace"), False))
+
+    seen = {u for u, _ in pages} | set(scripts)
+    routes: list = []
+
+    def harvest(body: bytes, origin: str):
+        """Ajoute les routes d'API et chunks JS cités dans ce contenu (bornés)."""
+        if len(routes) >= MAX_ROUTES:
+            return
+        for rx in (_ROUTE, _EXTRA_JS):
+            for m in rx.findall(body):
+                u = join(origin, m.decode("utf-8", "replace")).split("#")[0]
+                if same_host(u, host) and u not in seen and u not in routes:
+                    routes.append(u)
+                    if len(routes) >= MAX_ROUTES:
+                        return
+
+    for url, body in pages:
+        harvest(body, url)
 
     for js in scripts:
         try:
@@ -72,23 +118,24 @@ def collect(ctx: Ctx):
             errors.append(f"{js} : {e}")
             continue
         blobs.append(Blob(js, body.decode("utf-8", "replace"), False))
+        harvest(body, js)                                 # routes citées dans le JS
         m = _MAP.search(body)
-        if m:
-            mapurl = join(js, m.group(1).decode("utf-8", "replace"))
-            if not same_host(mapurl, host_of(ctx.home.url)):
-                continue
-            try:
-                raw = ctx.client.fetch(mapurl, follow=True).body
-            except FetchError:
-                continue
-            try:
-                for src in json.loads(raw).get("sourcesContent") or []:
-                    if src:
-                        # code d'origine = du CODE, pas de la config : bare=False,
-                        # sinon « token = x » (nom de variable) devient un faux positif.
-                        blobs.append(Blob(mapurl, src, False))
-            except (ValueError, AttributeError):
-                blobs.append(Blob(mapurl, raw.decode("utf-8", "replace"), False))
+        # (a) source map déclarée, sinon (b) deviner <bundle>.js.map
+        _grab_map(ctx, join(js, m.group(1).decode("utf-8", "replace")) if m
+                  else js + ".map", host, blobs)
+
+    # Endpoints supplémentaires découverts (routes /api/…, chunks) — bornés.
+    for u in routes[:MAX_ROUTES]:
+        try:
+            r = ctx.client.fetch(u, follow=True)
+        except FetchError:
+            continue
+        if r.status != 200 or not r.body or "html" in r.ctype.lower():
+            continue
+        bare = bool(_CONFIGEXT.search(u)) or "json" in r.ctype.lower()
+        blobs.append(Blob(u, r.body[:SCRIPT_CAP].decode("utf-8", "replace"), bare))
+        if u.endswith(".js"):
+            _grab_map(ctx, u + ".map", host, blobs)
 
     # Service workers et manifests (chemins conventionnels).
     for path in WORKERS + MANIFESTS:
