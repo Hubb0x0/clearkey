@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import threading
 
@@ -96,6 +97,40 @@ _SEV_TAG = {"CRITICAL": "CRITIQUE", "HIGH": "ÉLEVÉ", "MEDIUM": "MOYEN",
             "LOW": "PUBLIC", "INFO": "INFO"}
 
 
+_SNIPPET_KW = ("storefront", "client_secret", "access_key", "secret_key",
+               "api_key", "apikey", "secret", "token", "password", "passwd",
+               "credential", "auth", "api", "key", "pass", "dsn")
+
+
+def _snippet(text: str, width: int = 220, hardcap: int = 2000) -> str:
+    """Tronque une ligne énorme (page minifiée) AUTOUR du jeton, sans le couper.
+    On garde le jeton (plus long run proche d'un mot-clé de secret) en entier et un
+    peu de contexte ; le reste du bruit HTML est remplacé par « … »."""
+    t = text.strip()
+    if len(t) <= width:
+        return t
+    runs = list(re.finditer(r"[A-Za-z0-9_\-./=+:~]{12,}", t))
+    low = t.lower()
+    kwpos = min((low.find(k) for k in _SNIPPET_KW if k in low), default=-1)
+    anchor = None
+    if kwpos != -1:
+        after = [r for r in runs if r.start() >= kwpos]   # la VALEUR suit le nom
+        anchor = after[0] if after else None
+    if anchor is None and runs:
+        anchor = max(runs, key=lambda r: r.end() - r.start())
+    if anchor is None:
+        return t[:width].rstrip() + " …(tronqué)"
+    s0, e0 = anchor.start(), anchor.end()
+    if kwpos != -1 and kwpos < s0:
+        s0 = kwpos                                        # inclut le nom (TOKEN=…)
+    w = min(hardcap, max(width, (e0 - s0) + 40))
+    center = (s0 + e0) // 2
+    s = max(0, center - w // 2)
+    e = min(len(t), s + w)
+    s = max(0, e - w)
+    return ("…" if s > 0 else "") + t[s:e] + ("…" if e < len(t) else "")
+
+
 def _cleartext_report(reveal: list) -> str:
     """Construit l'affichage TRIÉ des secrets en clair (vrais secrets d'abord,
     jetons publics à part). Même rendu pour l'écran (--show-secrets) et le
@@ -136,9 +171,9 @@ def _cleartext_report(reveal: list) -> str:
             tag = _SEV_TAG.get(v["sev"], v["sev"])
             label = f"[{tag}] {v['prov']}".rstrip()
             lines.append(f"  {label}  {where}")
-            lines.append(f"      {line}")
+            lines.append(f"      {_snippet(line)}")
             for c in v["ctx"]:
-                lines.append(f"        · {c}")
+                lines.append(f"        · {_snippet(c)}")
 
     _bloc(f"/!\\ VRAIS SECRETS A TRAITER ({len(reels)})", reels)
     _bloc(f"jetons publics - sans gravite ({len(publics)})", publics)
