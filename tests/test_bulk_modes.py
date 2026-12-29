@@ -61,3 +61,25 @@ def test_scan_pages_async_same_results_as_threads():
     assert {f.rule for f in f_thr} == {f.rule for f in f_asy}
     # chaque URL fetchée une fois (ordre indépendant : hôtes en parallèle)
     assert sorted(u for u, _m in c2.calls) == sorted(urls)
+
+
+# --- auto-dimensionnement des workers (optimisation du temps) ----------------
+from argparse import Namespace
+from clearkey import cli
+
+
+def test_auto_workers_scales_to_host_count():
+    urls = [f"https://h{i}.test/p{j}" for i in range(30) for j in range(5)]  # 30 hôtes
+    a = Namespace(workers=None, pages=True, by_host=False)
+    assert cli._auto_workers(a, urls) == 30
+
+
+def test_auto_workers_is_capped():
+    urls = [f"https://h{i}.test/" for i in range(250)]
+    a = Namespace(workers=None, pages=True, by_host=False)
+    assert cli._auto_workers(a, urls) == cli.AUTO_WORKERS_CAP
+
+
+def test_auto_workers_respects_explicit_value():
+    a = Namespace(workers=7, pages=True, by_host=False)
+    assert cli._auto_workers(a, ["https://x.test/"]) == 7

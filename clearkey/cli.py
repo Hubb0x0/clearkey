@@ -149,7 +149,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "nouveaux et lister ceux corrigés depuis (suivi des corrections)")
     p.add_argument("--timeout", type=int, default=15, help="secondes par requête")
     p.add_argument("--delay", type=float, default=0.0, help="pause entre requêtes (par hôte)")
-    p.add_argument("--workers", type=int, default=4, help="hôtes analysés en parallèle")
+    p.add_argument("--workers", type=int, default=None,
+                   help="hôtes analysés en parallèle (défaut : AUTO — autant que d'hôtes "
+                        "distincts en --pages/--by-host, pour aller vite ; plafonné à 100)")
     p.add_argument("--by-host", action="store_true",
                    help="réduire la liste aux hôtes distincts et scanner chaque SITE une fois "
                         "(exhaustif) — idéal pour une grosse liste d'URL d'un même site")
@@ -164,6 +166,27 @@ def build_parser() -> argparse.ArgumentParser:
                    help="masquer l'avancement en direct (ne garder que le rapport)")
     p.add_argument("-V", "--version", action="version", version=f"clearkey {__version__}")
     return p
+
+
+# Plafond de parallélisme en mode AUTO : assez pour couvrir une centaine d'hôtes
+# en parallèle (1 hôte par worker) sans faire exploser le nombre de threads.
+AUTO_WORKERS_CAP = 100
+
+
+def _auto_workers(args, targets: list) -> int:
+    """Nombre d'hôtes traités en parallèle. Si --workers n'est pas donné, on le
+    cale sur le nombre d'hôtes DISTINCTS (le scan va alors aussi vite que la
+    politesse par hôte le permet), plafonné. Chaque hôte reste séquentiel."""
+    if args.workers is not None:
+        return max(1, args.workers)
+    if args.pages:
+        from .http import host_of
+        n = len({host_of(u) for u in targets})
+    elif args.by_host:
+        n = len(targets)          # déjà réduit aux racines d'hôtes
+    else:
+        return 8                  # scan profond classique : quelques URL
+    return max(4, min(n, AUTO_WORKERS_CAP))
 
 
 def _gate(findings, fail_on: str) -> int:
@@ -198,26 +221,28 @@ def main(argv=None) -> int:
             targets = _hosts(targets)
         _confirm_ownership(args)
 
+        workers = _auto_workers(args, targets)
         bucket_kw = dict(bucket_aggressive=args.bucket_aggressive,
                          bucket_max_requests=args.bucket_max_requests,
                          bucket_max_objects=args.bucket_max_objects)
         if args.fast:
             opts = Options.fast(max_pages=min(args.max_pages, 5), timeout=args.timeout,
-                                delay=args.delay, workers=args.workers,
+                                delay=args.delay, workers=workers,
                                 check_live=args.check_live, **bucket_kw)
         else:
             opts = Options(deep=True, max_pages=args.max_pages,
                            max_snapshots=0 if args.no_wayback else args.max_snapshots,
                            mutations=not args.no_mutations,
                            do_wayback=not args.no_wayback, do_buckets=not args.no_buckets,
-                           timeout=args.timeout, delay=args.delay, workers=args.workers,
+                           timeout=args.timeout, delay=args.delay, workers=workers,
                            check_live=args.check_live, **bucket_kw)
 
         if args.pages:
             mode = "liste de pages (async)" if args.use_async else "liste de pages"
         else:
             mode = "par hôte" if args.by_host else ("mode rapide" if args.fast else "exhaustif")
-        print(f"clearkey : audit de {len(targets)} actif(s) — {mode}", file=sys.stderr)
+        print(f"clearkey : audit de {len(targets)} actif(s) — {mode} — "
+              f"{workers} hôte(s) en parallèle", file=sys.stderr)
         # reveal collecté si on doit valider en direct OU afficher les secrets.
         reveal = [] if (args.check_live or args.show_secrets) else None
         progress = None if args.quiet else _make_progress()

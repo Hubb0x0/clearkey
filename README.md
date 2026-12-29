@@ -97,7 +97,13 @@ clearkey liste.txt --pages --async --check-live --i-own-these-assets --out-dir r
 
 `scan.sh` / `scan.bat` basculent automatiquement en `--pages --async` au-delà de
 1000 URL. Le mode page par page reste **séquentiel par hôte** (poli, `--delay`),
-les hôtes en parallèle (`--workers`).
+les hôtes en parallèle.
+
+**Vitesse automatique** : par défaut `--workers` vaut **AUTO** — clearkey met
+autant de workers que d'hôtes distincts (1 hôte par worker, plafonné à 100). Une
+liste de 63 000 URL sur ~100 hôtes est donc parcourue en parallèle sur tous les
+hôtes à la fois, sans réglage manuel. Chaque hôte reste poli (séquentiel). Pour
+forcer une valeur, passez `--workers N`.
 
 > **async** : clearkey reste 100 % stdlib. `urllib` étant synchrone, `--async`
 > ordonnance les fetches via `asyncio` mais délègue chaque fetch bloquant à un
