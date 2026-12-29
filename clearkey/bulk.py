@@ -21,8 +21,14 @@ reçoit les lignes en clair, pour --show-secrets / --check-live).
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+
+# Flush du rapport partiel tous les N pages À L'INTÉRIEUR d'un hôte (en plus du
+# flush à chaque hôte terminé) : indispensable quand un seul hôte compte des
+# dizaines de milliers de pages, pour voir des résultats sans attendre sa fin.
+_FLUSH_EVERY = 300
 
 from . import detect, validate
 from .http import FetchError, Http, host_of, normalize
@@ -108,35 +114,44 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
     make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay))
     groups = group_by_host(urls)
     findings, errors = [], []
+    lock = threading.Lock()   # findings partagé entre threads d'hôtes
+
+    def _flush():
+        if not checkpoint:
+            return
+        with lock:
+            snap = list(findings)
+        try:
+            checkpoint(snap)   # l'écriture est sérialisée côté appelant
+        except Exception:
+            pass
 
     def do_host(host, pages):
         cli = make()
-        f_all, e_all, found = [], [], 0
+        e_all, found = [], 0
         _emit(progress, "host_start", host=host, pages=len(pages))
         for k, url in enumerate(pages, 1):
             f, e = _scan_page(cli, url, reveal)
-            f_all += f
+            if f:
+                with lock:
+                    findings.extend(f)
             e_all += e
             found += len(f)
             if k % 25 == 0 or k == len(pages):
                 _emit(progress, "page", host=host, done=k, total=len(pages), found=found)
+            if k % _FLUSH_EVERY == 0:
+                _flush()                      # rapport partiel EN COURS d'hôte
         _emit(progress, "host_done", host=host, pages=len(pages), found=found)
-        return f_all, e_all
+        _flush()                              # et à l'hôte terminé
+        return e_all
 
     with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
         jobs = [pool.submit(do_host, h, p) for h, p in groups.items()]
         for fut in jobs:
             try:
-                f, e = fut.result()
-                findings += f
-                errors += e
+                errors += fut.result()
             except Exception as ex:
                 errors.append(f"hôte : erreur inattendue {type(ex).__name__} : {ex}")
-            if checkpoint:
-                try:
-                    checkpoint(list(findings))   # rapport partiel au fil de l'eau
-                except Exception:
-                    pass
 
     if opts.check_live and reveal:
         _emit(progress, "validate", count=len(reveal))
@@ -171,10 +186,15 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
                 found += len(f)
                 if k % 25 == 0 or k == len(pages):
                     _emit(progress, "page", host=host, done=k, total=len(pages), found=found)
+                # Dans la boucle d'événements (mono-thread) : un seul checkpoint à
+                # la fois, pas de course. Flush EN COURS d'hôte (hôtes géants) + fin.
+                if checkpoint and k % _FLUSH_EVERY == 0:
+                    try:
+                        checkpoint(list(findings))
+                    except Exception:
+                        pass
             _emit(progress, "host_done", host=host, pages=len(pages), found=found)
             if checkpoint:
-                # Dans la boucle d'événements (mono-thread) : un seul checkpoint
-                # à la fois, pas de course sur le fichier.
                 try:
                     checkpoint(list(findings))
                 except Exception:

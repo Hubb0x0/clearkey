@@ -104,3 +104,22 @@ def test_checkpoint_async_called_per_host():
     bulk.scan_pages_async(urls, Options(workers=4), reveal=[],
                           client_factory=lambda: client, checkpoint=lambda fs: seen.append(len(fs)))
     assert len(seen) == 2
+
+
+def test_checkpoint_flushes_within_a_huge_host():
+    client = FakeHttp(_route)
+    urls = [f"http://a.com/{i}" for i in range(650)]   # un seul hôte, 650 pages
+    calls = []
+    bulk.scan_pages(urls, Options(workers=1), reveal=[],
+                    client_factory=lambda: client, checkpoint=lambda fs: calls.append(len(fs)))
+    assert len(calls) >= 3            # flush à 300, 600, + hôte terminé
+    assert calls == sorted(calls)     # findings croissants
+
+
+def test_checkpoint_flushes_within_huge_host_async():
+    client = FakeHttp(_route)
+    urls = [f"http://a.com/{i}" for i in range(650)]
+    calls = []
+    bulk.scan_pages_async(urls, Options(workers=2), reveal=[],
+                          client_factory=lambda: client, checkpoint=lambda fs: calls.append(len(fs)))
+    assert len(calls) >= 3
