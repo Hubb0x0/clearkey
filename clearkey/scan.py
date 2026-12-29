@@ -12,11 +12,11 @@ from dataclasses import dataclass
 from . import detect, validate
 from .http import FetchError, Http, host_of, normalize, root_of
 from .model import Finding, dedupe
-from .sources import Ctx, archive, buckets, endpoints, exposure, files, pages
+from .sources import Ctx, archive, buckets, endpoints, exposure, files, gitdump, pages
 
 # Ordre : contenu livré d'abord, puis chemins devinés, endpoints, exposition,
-# archive, buckets.
-SOURCES = [pages, files, endpoints, exposure, archive, buckets]
+# reconstruction .git, archive, buckets.
+SOURCES = [pages, files, endpoints, exposure, gitdump, archive, buckets]
 
 
 @dataclass
