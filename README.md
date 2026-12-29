@@ -105,6 +105,11 @@ liste de 63 000 URL sur ~100 hôtes est donc parcourue en parallèle sur tous le
 hôtes à la fois, sans réglage manuel. Chaque hôte reste poli (séquentiel). Pour
 forcer une valeur, passez `--workers N`.
 
+**Rapport au fil de l'eau** : avec `--out-dir`, `rapport.json/.html/.sarif` sont
+réécrits (atomiquement) **après chaque hôte terminé**. On a donc déjà des
+résultats pendant le scan, et un rapport exploitable **même si le scan est
+interrompu**.
+
 > **async** : clearkey reste 100 % stdlib. `urllib` étant synchrone, `--async`
 > ordonnance les fetches via `asyncio` mais délègue chaque fetch bloquant à un
 > thread (`asyncio.to_thread`). L'intérêt est l'ordonnancement fin et un plafond

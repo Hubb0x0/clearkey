@@ -99,7 +99,8 @@ def scan_url(base_url: str, client, opts: Options,
 
 
 def scan(urls: list[str], opts: Options,
-         reveal: list | None = None, progress=None) -> tuple[list[Finding], list[str], list | None]:
+         reveal: list | None = None, progress=None,
+         checkpoint=None) -> tuple[list[Finding], list[str], list | None]:
     """Analyse chaque URL (domaines différents en parallèle) et dédoublonne.
 
     Si `reveal` est fourni (liste), les lignes en clair y sont collectées (pour
@@ -123,6 +124,11 @@ def scan(urls: list[str], opts: Options,
                 errors += e
             except Exception as ex:
                 errors.append(f"{u} : erreur inattendue {type(ex).__name__} : {ex}")
+            if checkpoint:
+                try:
+                    checkpoint(list(findings))   # rapport partiel au fil de l'eau
+                except Exception:
+                    pass
     if opts.check_live and reveal:
         if progress:
             try:

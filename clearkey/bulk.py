@@ -95,10 +95,14 @@ def _emit(progress, kind, **kw):
 
 
 # --- moteur threads ---------------------------------------------------------
-def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None):
+def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, checkpoint=None):
     """Mode liste de pages (threads). Un hôte = un thread, ses URL en séquentiel
     (poli, --delay), les hôtes en parallèle (--workers). Renvoie (findings,
-    errors, reveal) ; valide les clés vivantes si opts.check_live."""
+    errors, reveal) ; valide les clés vivantes si opts.check_live.
+
+    `checkpoint`, s'il est fourni, est appelé après CHAQUE hôte terminé avec la
+    liste des findings accumulés — pour écrire un rapport partiel au fil de l'eau
+    (appelé depuis le thread principal : pas de course)."""
     if reveal is None and opts.check_live:
         reveal = []
     make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay))
@@ -128,6 +132,11 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None):
                 errors += e
             except Exception as ex:
                 errors.append(f"hôte : erreur inattendue {type(ex).__name__} : {ex}")
+            if checkpoint:
+                try:
+                    checkpoint(list(findings))   # rapport partiel au fil de l'eau
+                except Exception:
+                    pass
 
     if opts.check_live and reveal:
         _emit(progress, "validate", count=len(reveal))
@@ -138,7 +147,7 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None):
 
 
 # --- moteur asyncio ---------------------------------------------------------
-def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None):
+def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None, checkpoint=None):
     """Mode liste de pages (asyncio). Même politique (séquentiel par hôte, hôtes
     concurrents) mais ordonnancée par une boucle d'événements avec un plafond de
     concurrence = --workers. Les fetches bloquants passent par un thread
@@ -163,6 +172,13 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
                 if k % 25 == 0 or k == len(pages):
                     _emit(progress, "page", host=host, done=k, total=len(pages), found=found)
             _emit(progress, "host_done", host=host, pages=len(pages), found=found)
+            if checkpoint:
+                # Dans la boucle d'événements (mono-thread) : un seul checkpoint
+                # à la fois, pas de course sur le fichier.
+                try:
+                    checkpoint(list(findings))
+                except Exception:
+                    pass
 
     async def main():
         sem = asyncio.Semaphore(max(1, opts.workers))

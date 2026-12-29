@@ -50,7 +50,7 @@ def _make_progress():
     return progress
 
 from . import __version__, report
-from .model import ClearkeyError, crank
+from .model import ClearkeyError, crank, dedupe
 from .scan import Options, scan
 
 FORMATS = ["table", "json", "html", "sarif", "junit"]
@@ -102,6 +102,23 @@ def _print_cleartext(reveal: list) -> None:
             print(f"      · {c}", file=sys.stderr)
 
 
+def _write_reports(out_dir: str, findings: list, errors: list) -> list:
+    """Écrit rapport.html/.json/.sarif dans out_dir, de façon ATOMIQUE (écriture
+    dans un .tmp puis renommage) : un lecteur ne voit jamais un fichier à moitié
+    écrit, même pendant un flush au fil de l'eau. Renvoie les chemins écrits."""
+    os.makedirs(out_dir, exist_ok=True)
+    written = []
+    for fmt, name in (("html", "rapport.html"), ("json", "rapport.json"),
+                      ("sarif", "rapport.sarif")):
+        path = os.path.join(out_dir, name)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(report.render(fmt, findings, errors))
+        os.replace(tmp, path)   # atomique sur le même volume
+        written.append(path)
+    return written
+
+
 def _print_diff(findings: list, fixed: list) -> None:
     """Résumé de comparaison à la référence (nouveau / inchangé / corrigé)."""
     new = sum(1 for f in findings if f.change == "new")
@@ -120,8 +137,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-f", "--format", choices=FORMATS, default="table")
     p.add_argument("-o", "--output", help="écrire le rapport dans un fichier")
     p.add_argument("--out-dir", metavar="DOSSIER",
-                   help="écrire rapport.html + rapport.json + rapport.sarif dans ce dossier "
-                        "(un seul scan) et afficher un résumé à l'écran")
+                   help="écrire rapport.html + rapport.json + rapport.sarif dans ce dossier, "
+                        "AU FIL DE L'EAU (réécrits après chaque hôte terminé — des résultats "
+                        "même si le scan est coupé) et afficher un résumé à l'écran")
     p.add_argument("--fast", action="store_true",
                    help="alléger : pas de crawl profond, ni mutations, ni archive, ni buckets")
     p.add_argument("--max-pages", type=int, default=25, help="pages max crawlées par site (--deep)")
@@ -246,12 +264,29 @@ def main(argv=None) -> int:
         # reveal collecté si on doit valider en direct OU afficher les secrets.
         reveal = [] if (args.check_live or args.show_secrets) else None
         progress = None if args.quiet else _make_progress()
+
+        # Rapport AU FIL DE L'EAU : avec --out-dir, on réécrit les fichiers après
+        # chaque hôte terminé — on a déjà des résultats même si le scan est coupé.
+        keep = crank(args.min_confidence)
+        checkpoint = None
+        if args.out_dir:
+            os.makedirs(args.out_dir, exist_ok=True)
+            _ck_lock = threading.Lock()
+
+            def checkpoint(raw):
+                snap = [f for f in dedupe(raw) if crank(f.confidence) <= keep]
+                with _ck_lock:
+                    _write_reports(args.out_dir, snap,
+                                   ["(rapport partiel — scan en cours…)"])
+
         if args.pages:
             from . import bulk
             engine = bulk.scan_pages_async if args.use_async else bulk.scan_pages
-            findings, errors, reveal = engine(targets, opts, reveal=reveal, progress=progress)
+            findings, errors, reveal = engine(targets, opts, reveal=reveal,
+                                              progress=progress, checkpoint=checkpoint)
         else:
-            findings, errors, reveal = scan(targets, opts, reveal=reveal, progress=progress)
+            findings, errors, reveal = scan(targets, opts, reveal=reveal,
+                                            progress=progress, checkpoint=checkpoint)
         if not args.quiet:
             print("", file=sys.stderr)  # ligne vide avant le rapport
 
@@ -261,19 +296,11 @@ def main(argv=None) -> int:
             from . import baseline
             fixed = baseline.annotate(findings, args.baseline)
 
-        # filtre de confiance pour l'affichage
-        keep = crank(args.min_confidence)
+        # filtre de confiance pour l'affichage (keep déjà calculé plus haut)
         shown = [f for f in findings if crank(f.confidence) <= keep]
 
         if args.out_dir:
-            os.makedirs(args.out_dir, exist_ok=True)
-            written = []
-            for fmt, name in (("html", "rapport.html"), ("json", "rapport.json"),
-                              ("sarif", "rapport.sarif")):
-                path = os.path.join(args.out_dir, name)
-                with open(path, "w", encoding="utf-8") as fh:
-                    fh.write(report.render(fmt, shown, errors))
-                written.append(path)
+            written = _write_reports(args.out_dir, shown, errors)   # écriture finale
             print(report.render("table", shown, errors))   # résumé à l'écran
             print(f"\nRapports écrits dans : {args.out_dir}", file=sys.stderr)
             for pth in written:

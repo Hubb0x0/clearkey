@@ -83,3 +83,24 @@ def test_auto_workers_is_capped():
 def test_auto_workers_respects_explicit_value():
     a = Namespace(workers=7, pages=True, by_host=False)
     assert cli._auto_workers(a, ["https://x.test/"]) == 7
+
+
+# --- rapport au fil de l'eau (checkpoint) ------------------------------------
+def test_checkpoint_called_per_host_with_growing_findings():
+    client = FakeHttp(_route)
+    urls = ["http://a.com/1", "http://a.com/2", "http://b.org/x", "http://c.net/9"]
+    snaps = []
+    bulk.scan_pages(urls, Options(workers=1), reveal=[],
+                    client_factory=lambda: client, checkpoint=lambda fs: snaps.append(len(fs)))
+    assert len(snaps) == 3                      # un checkpoint par hôte (a, b, c)
+    assert snaps == sorted(snaps) and snaps[-1] >= snaps[0]   # findings qui croissent
+    assert snaps[-1] >= 4                        # au moins une trouvaille par page
+
+
+def test_checkpoint_async_called_per_host():
+    client = FakeHttp(_route)
+    urls = ["http://a.com/1", "http://b.org/x"]
+    seen = []
+    bulk.scan_pages_async(urls, Options(workers=4), reveal=[],
+                          client_factory=lambda: client, checkpoint=lambda fs: seen.append(len(fs)))
+    assert len(seen) == 2
