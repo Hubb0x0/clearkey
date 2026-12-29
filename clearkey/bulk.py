@@ -161,8 +161,7 @@ def _host_enrich(cli, first_url, opts, reveal):
     """
     from .http import FetchError, root_of, normalize, host_of
     from .sources import (Ctx, pages as _pages, files as _files,
-                          endpoints as _endpoints, exposure as _exposure,
-                          archive as _archive, buckets as _buckets)
+                          endpoints as _endpoints, exposure as _exposure)
     url = normalize(first_url)
     root = root_of(url)
     try:
@@ -179,11 +178,9 @@ def _host_enrich(cli, first_url, opts, reveal):
     if getattr(opts, "follow_assets", False):
         mods.append(_pages)                       # scripts (home) + source maps + SW/manifest
     if getattr(opts, "probe_host", False):
+        # Borné et à fort rendement : chemins sensibles + endpoints de dump d'env.
+        # (Wayback et buckets restent au scan profond : trop lents pour les listes.)
         mods += [_files, _endpoints, _exposure]
-        if opts.do_wayback:
-            mods.append(_archive)
-        if opts.do_buckets:
-            mods.append(_buckets)
     fo, eo = [], []
     for src in mods:
         try:
