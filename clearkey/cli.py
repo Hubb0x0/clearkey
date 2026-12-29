@@ -44,6 +44,9 @@ def _make_progress():
                 msg = (f"[OK] {host} — {ev.get('pages', 0)} page(s), {n} indice(s)" if n
                        else f" .   {host} — {ev.get('pages', 0)} page(s), aucune valeur")
                 print(msg, file=sys.stderr, flush=True)
+            elif kind == "throttle":
+                print(f" ~  {host} coupe la connexion (anti-flood) — "
+                      f"pause puis ralentissement de cet hôte...", file=sys.stderr, flush=True)
             elif kind == "validate":
                 print(f"[*] vérification des clés encore actives ({ev.get('count', 0)})...",
                       file=sys.stderr, flush=True)

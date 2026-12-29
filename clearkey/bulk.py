@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
@@ -100,6 +101,51 @@ def _emit(progress, kind, **kw):
             pass
 
 
+# --- Backoff adaptatif par hôte ---------------------------------------------
+# Un hôte protégé (WAF / anti-flood) coupe la connexion (reset, WinError 10054)
+# quand une rafale de requêtes arrive trop vite. On le détecte, on patiente, on
+# retente la même URL, et on RALENTIT cet hôte pour la suite — sans jamais
+# ralentir les hôtes qui, eux, répondent bien.
+_RESET_MARKERS = (
+    "10054", "10053", "forcibly closed", "reset by peer", "connection reset",
+    "connection aborted", "econnreset", "remote host", "connexion existante",
+    "hôte distant", "hote distant", "broken pipe",
+)
+_RESET_BACKOFF = (3.0, 8.0, 20.0)   # pauses de reprise (s) avant de réessayer l'URL
+
+
+def _looks_reset(errs: list) -> bool:
+    return any(any(m in e.lower() for m in _RESET_MARKERS) for e in errs)
+
+
+class _Throttle:
+    """Délai adaptatif propre à UN hôte : 0 tant qu'il répond, grandit s'il coupe."""
+    __slots__ = ("delay",)
+
+    def __init__(self):
+        self.delay = 0.0
+
+
+def _scan_page_resilient(client, url, reveal, thr, progress=None, host=""):
+    """_scan_page + backoff adaptatif par hôte : si l'hôte COUPE la connexion
+    (WAF/anti-flood), on attend puis on retente la même URL, et on ralentit cet
+    hôte pour la suite. Les hôtes qui répondent bien ne sont jamais ralentis."""
+    if thr.delay:
+        time.sleep(thr.delay)
+    f, e = _scan_page(client, url, reveal)
+    if not _looks_reset(e):
+        return f, e
+    _emit(progress, "throttle", host=host, url=url)
+    for pause in _RESET_BACKOFF:
+        time.sleep(pause)
+        f, e = _scan_page(client, url, reveal)
+        if not _looks_reset(e):
+            thr.delay = max(thr.delay, 0.8)        # reste prudent sur la suite de l'hôte
+            return f, e
+    thr.delay = min(10.0, max(2.0, thr.delay * 2))  # hôte très strict : on ralentit fort
+    return f, e
+
+
 # --- moteur threads ---------------------------------------------------------
 def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, checkpoint=None):
     """Mode liste de pages (threads). Un hôte = un thread, ses URL en séquentiel
@@ -128,10 +174,11 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
 
     def do_host(host, pages):
         cli = make()
+        thr = _Throttle()
         e_all, found = [], 0
         _emit(progress, "host_start", host=host, pages=len(pages))
         for k, url in enumerate(pages, 1):
-            f, e = _scan_page(cli, url, reveal)
+            f, e = _scan_page_resilient(cli, url, reveal, thr, progress, host)
             if f:
                 with lock:
                     findings.extend(f)
@@ -177,10 +224,12 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
     async def do_host(host, pages, sem):
         async with sem:                       # plafond global d'hôtes concurrents
             cli = make()
+            thr = _Throttle()
             found = 0
             _emit(progress, "host_start", host=host, pages=len(pages))
             for k, url in enumerate(pages, 1):
-                f, e = await asyncio.to_thread(_scan_page, cli, url, reveal)
+                f, e = await asyncio.to_thread(
+                    _scan_page_resilient, cli, url, reveal, thr, progress, host)
                 findings.extend(f)
                 errors.extend(e)
                 found += len(f)
