@@ -96,11 +96,14 @@ _SEV_TAG = {"CRITICAL": "CRITIQUE", "HIGH": "ÉLEVÉ", "MEDIUM": "MOYEN",
             "LOW": "PUBLIC", "INFO": "INFO"}
 
 
-def _print_cleartext(reveal: list) -> None:
-    print("\nSECRETS EN CLAIR (écran uniquement — ne partagez pas cet affichage)", file=sys.stderr)
+def _cleartext_report(reveal: list) -> str:
+    """Construit l'affichage TRIÉ des secrets en clair (vrais secrets d'abord,
+    jetons publics à part). Même rendu pour l'écran (--show-secrets) et le
+    coffre chiffré (--vault). Renvoie le texte complet."""
+    lines = ["SECRETS EN CLAIR (à ne partager avec personne)"]
     if not reveal:
-        print("  aucun", file=sys.stderr)
-        return
+        lines.append("  aucun")
+        return "\n".join(lines)
     # Regroupe par (emplacement, ligne) ; garde la gravité la plus forte vue pour
     # cette ligne et fusionne les contextes. (tuple rétro-compatible : [0]=source,
     # [1]=ligne, [2]=ctx, puis [3]=gravité, [4]=fournisseur, [5]=titre.)
@@ -124,20 +127,75 @@ def _print_cleartext(reveal: list) -> None:
     publics = [r for r in rows if r[2]["rank"] >= 3]    # jetons publics (LOW/INFO)
 
     def _bloc(titre: str, items: list) -> None:
-        print(f"\n  — {titre} —", file=sys.stderr)
+        lines.append("")
+        lines.append(f"  — {titre} —")
         if not items:
-            print("    (aucun)", file=sys.stderr)
+            lines.append("    (aucun)")
             return
         for where, line, v in items:
             tag = _SEV_TAG.get(v["sev"], v["sev"])
             label = f"[{tag}] {v['prov']}".rstrip()
-            print(f"  {label}  {where}", file=sys.stderr)
-            print(f"      {line}", file=sys.stderr)
+            lines.append(f"  {label}  {where}")
+            lines.append(f"      {line}")
             for c in v["ctx"]:
-                print(f"        · {c}", file=sys.stderr)
+                lines.append(f"        · {c}")
 
     _bloc(f"/!\\ VRAIS SECRETS A TRAITER ({len(reels)})", reels)
     _bloc(f"jetons publics - sans gravite ({len(publics)})", publics)
+    return "\n".join(lines)
+
+
+def _print_cleartext(reveal: list) -> None:
+    print("\n" + _cleartext_report(reveal), file=sys.stderr)
+
+
+def _get_vault_password(args, confirm: bool) -> str:
+    """Mot de passe du coffre : --vault-pass, sinon $CLEARKEY_VAULT_PASS, sinon
+    demandé au clavier (sans écho). À la CRÉATION, on le demande deux fois."""
+    import getpass
+    pw = getattr(args, "vault_pass", None) or os.environ.get("CLEARKEY_VAULT_PASS")
+    if not pw:
+        pw = getpass.getpass("Mot de passe du coffre : ")
+        if confirm and pw != getpass.getpass("Confirmez le mot de passe : "):
+            raise ClearkeyError("les mots de passe ne correspondent pas")
+    if not pw:
+        raise ClearkeyError("mot de passe vide : coffre non écrit")
+    return pw
+
+
+def _write_vault(args, reveal: list) -> None:
+    """Écrit les secrets révélés dans un COFFRE CHIFFRÉ (opt-in --vault)."""
+    from . import vault
+    pw = _get_vault_password(args, confirm=True)
+    blob = vault.seal(_cleartext_report(reveal).encode("utf-8"), pw)
+    tmp = args.vault + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(blob)
+    os.replace(tmp, args.vault)
+    print(f"\nCoffre chiffré écrit : {args.vault}", file=sys.stderr)
+    print("  Rouvrez-le avec :  clearkey --ouvrir-coffre "
+          f"{args.vault}", file=sys.stderr)
+    print("  GARDEZ votre mot de passe : sans lui, le coffre est IRRÉCUPÉRABLE.",
+          file=sys.stderr)
+
+
+def _open_vault_cmd(args) -> int:
+    """Mode --ouvrir-coffre : déchiffre un coffre et l'affiche à l'écran."""
+    from . import vault
+    try:
+        with open(args.open_vault, "rb") as fh:
+            data = fh.read()
+    except OSError as e:
+        print(f"erreur : coffre introuvable : {e}", file=sys.stderr)
+        return 2
+    try:
+        pw = _get_vault_password(args, confirm=False)
+        clear = vault.open_vault(data, pw)
+    except (ClearkeyError, vault.VaultError) as e:
+        print(f"erreur : {e}", file=sys.stderr)
+        return 2
+    print("\n" + clear.decode("utf-8", "replace"), file=sys.stderr)
+    return 0
 
 
 def _write_reports(out_dir: str, findings: list, errors: list) -> list:
@@ -196,6 +254,14 @@ def build_parser() -> argparse.ArgumentParser:
                         "fournisseur, VOS clés uniquement)")
     p.add_argument("--show-secrets", action="store_true",
                    help="afficher les valeurs en clair à l'écran (refusé avec -o ou un format non-table)")
+    p.add_argument("--vault", "--coffre", dest="vault", metavar="FICHIER",
+                   help="écrire les secrets en clair dans un COFFRE CHIFFRÉ "
+                        "(mot de passe que vous choisissez) — relisible via --ouvrir-coffre")
+    p.add_argument("--ouvrir-coffre", "--open-vault", dest="open_vault", metavar="FICHIER",
+                   help="déchiffrer un coffre et afficher son contenu à l'écran "
+                        "(demande le mot de passe) ; n'effectue aucun scan")
+    p.add_argument("--vault-pass", dest="vault_pass", metavar="MDP",
+                   help="mot de passe du coffre (sinon demandé au clavier, ou $CLEARKEY_VAULT_PASS)")
     p.add_argument("--min-confidence", choices=CONFIDENCES, default="low",
                    help="n'afficher que les résultats d'au moins cette confiance")
     p.add_argument("--fail-on", choices=_SEV_ORDER + ["none"], default="none",
@@ -263,6 +329,9 @@ def main(argv=None) -> int:
         except Exception:
             pass
     args = build_parser().parse_args(argv)
+    # Mode « ouvrir un coffre » : aucun scan, on déchiffre et on affiche.
+    if getattr(args, "open_vault", None):
+        return _open_vault_cmd(args)
     try:
         targets = _read_targets(args)
         if not targets:
@@ -299,8 +368,8 @@ def main(argv=None) -> int:
             mode = "par hôte" if args.by_host else ("mode rapide" if args.fast else "exhaustif")
         print(f"clearkey : audit de {len(targets)} actif(s) — {mode} — "
               f"{workers} hôte(s) en parallèle", file=sys.stderr)
-        # reveal collecté si on doit valider en direct OU afficher les secrets.
-        reveal = [] if (args.check_live or args.show_secrets) else None
+        # reveal collecté si on valide en direct, affiche les secrets, OU écrit un coffre.
+        reveal = [] if (args.check_live or args.show_secrets or args.vault) else None
         progress = None if args.quiet else _make_progress()
 
         # Rapport AU FIL DE L'EAU : avec --out-dir, on réécrit les fichiers après
@@ -353,6 +422,8 @@ def main(argv=None) -> int:
                 print(out)
         if args.show_secrets:
             _print_cleartext(reveal or [])
+        if args.vault:
+            _write_vault(args, reveal or [])
         if args.baseline:
             _print_diff(findings, fixed)
         return _gate(findings, args.fail_on)
