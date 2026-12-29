@@ -6,6 +6,7 @@ mutations + archive + buckets) ; voir Options pour alléger (--fast).
 """
 from __future__ import annotations
 
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -112,6 +113,40 @@ def scan_url(base_url: str, client, opts: Options,
     return findings, errors
 
 
+def _integration_tools(opts):
+    """Liste [(nom, run)] des intégrations activées dont le binaire est résolu."""
+    tools = []
+    if getattr(opts, "nuclei_bin", None):
+        from .integrations import nuclei
+        tools.append(("nuclei", nuclei.run))
+    if getattr(opts, "wpscan_bin", None):
+        from .integrations import wpscan
+        tools.append(("wpscan", wpscan.run))
+    return tools
+
+
+def run_integrations(roots, opts, progress=None) -> tuple[list[Finding], list[str]]:
+    """Lance chaque (racine × outil activé) en parallèle, borné par
+    integration_workers. Renvoie (findings, errors) ; ne lève jamais."""
+    tools = _integration_tools(opts)
+    if not tools or not roots:
+        return [], []
+    findings: list[Finding] = []
+    errors: list[str] = []
+    cap = max(1, getattr(opts, "integration_workers", 4))
+    with ThreadPoolExecutor(max_workers=cap) as pool:
+        jobs = [(name, pool.submit(fn, root, opts))
+                for root in roots for name, fn in tools]
+        for name, fut in jobs:
+            try:
+                f, e = fut.result()
+                findings += f
+                errors += e
+            except Exception as ex:
+                errors.append(f"{name} : {type(ex).__name__} : {ex}")
+    return findings, errors
+
+
 def scan(urls: list[str], opts: Options,
          reveal: list | None = None, progress=None,
          checkpoint=None) -> tuple[list[Finding], list[str], list | None]:
@@ -129,6 +164,18 @@ def scan(urls: list[str], opts: Options,
     if reveal is None and opts.check_live:
         reveal = []
     findings, errors = [], []
+    # Intégrations (Nuclei/WPScan) : lancées EN PARALLÈLE du scan natif, dans un
+    # thread de fond, bornées par integration_workers ; jointes avant le dédoublon.
+    integ: dict = {}
+    integ_thread = None
+    if _integration_tools(opts):
+        from .bulk import hosts as _host_roots
+        roots = _host_roots(urls)
+
+        def _bg():
+            integ["r"] = run_integrations(roots, opts, progress)
+        integ_thread = threading.Thread(target=_bg, daemon=True)
+        integ_thread.start()
     with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
         jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress)) for u in urls]
         for u, fut in jobs:
@@ -143,6 +190,17 @@ def scan(urls: list[str], opts: Options,
                     checkpoint(list(findings))   # rapport partiel au fil de l'eau
                 except Exception:
                     pass
+    # Rapatrie les résultats d'intégration (elles ont tourné pendant le scan).
+    if integ_thread is not None:
+        integ_thread.join()
+        f, e = integ.get("r", ([], []))
+        findings += f
+        errors += e
+        if checkpoint:
+            try:
+                checkpoint(list(findings))
+            except Exception:
+                pass
     if opts.check_live and reveal:
         if progress:
             try:
