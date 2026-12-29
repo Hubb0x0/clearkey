@@ -254,6 +254,36 @@ def _write_reports(out_dir: str, findings: list, errors: list) -> list:
     return written
 
 
+_CLEARTEXT_HEADER = (
+    "========================================================================\n"
+    "  SECRETS EN CLAIR  —  clearkey\n"
+    "  AVERTISSEMENT : ce fichier contient des secrets DÉCHIFFRÉS, lisibles\n"
+    "  par quiconque y accède. Ne le versionnez pas, ne le partagez pas.\n"
+    "  Supprimez-le après traitement, ou préférez le coffre chiffré (--vault).\n"
+    "========================================================================\n\n"
+)
+
+
+def _write_cleartext_file(out_dir: str, reveal: list) -> str | None:
+    """Écrit `secrets-en-clair.txt` dans out_dir : en-tête d'avertissement +
+    rapport trié `_cleartext_report`. N'écrit RIEN et renvoie None si `reveal`
+    est vide. Écriture atomique (.tmp → os.replace), permissions 0600 best-effort.
+    Renvoie le chemin écrit."""
+    if not reveal:
+        return None
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, "secrets-en-clair.txt")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(_CLEARTEXT_HEADER + _cleartext_report(reveal) + "\n")
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return path
+
+
 def _print_diff(findings: list, fixed: list) -> None:
     """Résumé de comparaison à la référence (nouveau / inchangé / corrigé)."""
     new = sum(1 for f in findings if f.change == "new")
@@ -480,8 +510,11 @@ def main(argv=None) -> int:
             mode = "par hôte" if args.by_host else ("mode rapide" if args.fast else "exhaustif")
         print(f"clearkey : audit de {len(targets)} actif(s) — {mode} — "
               f"{workers} hôte(s) en parallèle", file=sys.stderr)
-        # reveal collecté si on valide en direct, affiche les secrets, OU écrit un coffre.
-        reveal = [] if (args.check_live or args.show_secrets or args.vault) else None
+        # reveal collecté si on valide en direct, affiche les secrets, écrit un
+        # coffre, OU écrit secrets-en-clair.txt dans --out-dir.
+        _want_cleartext = bool(args.out_dir and not args.no_cleartext_file)
+        reveal = [] if (args.check_live or args.show_secrets or args.vault
+                        or _want_cleartext) else None
         progress = None if args.quiet else _make_progress()
 
         # Rapport AU FIL DE L'EAU : avec --out-dir, on réécrit les fichiers après
@@ -524,6 +557,11 @@ def main(argv=None) -> int:
             print(f"\nRapports écrits dans : {args.out_dir}", file=sys.stderr)
             for pth in written:
                 print(f"  - {pth}", file=sys.stderr)
+            if _want_cleartext:
+                ct = _write_cleartext_file(args.out_dir, reveal or [])
+                if ct:
+                    print(f"  - {ct}  (/!\\ SECRETS EN CLAIR — ne pas partager)",
+                          file=sys.stderr)
         else:
             out = report.render(args.format, shown, errors)
             if args.output:
