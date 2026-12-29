@@ -34,8 +34,15 @@ rem --- Horodatage fiable via Python ------------------------------------------
 for /f %%i in ('%PY% -c "import datetime;print(datetime.datetime.now().strftime('%%Y%%m%%d-%%H%%M%%S'))"') do set "STAMP=%%i"
 set "OUT=resultats\%STAMP%"
 
+rem --- Grande liste ? -> mode page par page + async (rapide, poli, sans re-crawl)
+set "MODE="
+if exist "%TARGETS%" (
+  for /f %%n in ('%PY% -c "import sys;print(sum(1 for l in open(sys.argv[1],encoding='utf-8',errors='replace') if l.strip() and not l.lstrip().startswith('#')))" "%TARGETS%"') do set "N=%%n"
+  if !N! GTR 1000 ( set "MODE=--pages --async" & echo Grande liste detectee ^(!N! URL^) -^> mode page par page ^(async^). )
+)
+
 set "PYTHONPATH=."
-%PY% -m clearkey %TARGETS% --check-live --i-own-these-assets --out-dir "%OUT%"
+%PY% -m clearkey %TARGETS% %MODE% --check-live --i-own-these-assets --out-dir "%OUT%"
 set "RC=%ERRORLEVEL%"
 
 if exist "%OUT%\rapport.html" (

@@ -33,6 +33,17 @@ def _make_progress():
                 n = ev.get("found", 0)
                 msg = f"✓  {host} — {n} indice(s) en clair" if n else f"·  {host} — aucune valeur en clair"
                 print(msg, file=sys.stderr, flush=True)
+            # --- mode liste de pages (bulk) ---
+            elif kind == "host_start":
+                print(f"▶  {host} — {ev.get('pages', 0)} page(s)…", file=sys.stderr, flush=True)
+            elif kind == "page":
+                print(f"   {host} : {ev.get('done')}/{ev.get('total')} pages — "
+                      f"{ev.get('found', 0)} indice(s)", file=sys.stderr, flush=True)
+            elif kind == "host_done":
+                n = ev.get("found", 0)
+                msg = (f"✓  {host} — {ev.get('pages', 0)} page(s), {n} indice(s)" if n
+                       else f"·  {host} — {ev.get('pages', 0)} page(s), aucune valeur")
+                print(msg, file=sys.stderr, flush=True)
             elif kind == "validate":
                 print(f"🔑 vérification des clés encore actives ({ev.get('count', 0)})…",
                       file=sys.stderr, flush=True)
@@ -124,7 +135,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="code de sortie 1 si un résultat atteint cette sévérité (pour la CI)")
     p.add_argument("--timeout", type=int, default=15, help="secondes par requête")
     p.add_argument("--delay", type=float, default=0.0, help="pause entre requêtes (par hôte)")
-    p.add_argument("--workers", type=int, default=4, help="URL (domaines) analysées en parallèle")
+    p.add_argument("--workers", type=int, default=4, help="hôtes analysés en parallèle")
+    p.add_argument("--by-host", action="store_true",
+                   help="réduire la liste aux hôtes distincts et scanner chaque SITE une fois "
+                        "(exhaustif) — idéal pour une grosse liste d'URL d'un même site")
+    p.add_argument("--pages", action="store_true",
+                   help="mode liste de pages : récupérer EXACTEMENT chaque URL une fois "
+                        "(sans re-crawl), groupé par hôte et poli — pour de très grandes listes")
+    p.add_argument("--async", dest="use_async", action="store_true",
+                   help="avec --pages : ordonnancer les fetches via asyncio (plafond = --workers)")
     p.add_argument("--i-own-these-assets", action="store_true",
                    help="confirme sans question que ces actifs vous appartiennent")
     p.add_argument("--quiet", action="store_true",
@@ -150,6 +169,11 @@ def main(argv=None) -> int:
         if args.show_secrets and (args.output or args.format != "table"):
             raise ClearkeyError("--show-secrets est réservé à l'affichage écran : "
                                 "retirez -o et gardez le format table")
+        if args.use_async and not args.pages:
+            raise ClearkeyError("--async n'a de sens qu'avec --pages (mode liste de pages)")
+        if args.by_host:
+            from .bulk import hosts as _hosts
+            targets = _hosts(targets)
         _confirm_ownership(args)
 
         bucket_kw = dict(bucket_aggressive=args.bucket_aggressive,
@@ -167,12 +191,20 @@ def main(argv=None) -> int:
                            timeout=args.timeout, delay=args.delay, workers=args.workers,
                            check_live=args.check_live, **bucket_kw)
 
-        print(f"clearkey : audit de {len(targets)} actif(s) — "
-              + ("mode rapide" if args.fast else "exhaustif"), file=sys.stderr)
+        if args.pages:
+            mode = "liste de pages (async)" if args.use_async else "liste de pages"
+        else:
+            mode = "par hôte" if args.by_host else ("mode rapide" if args.fast else "exhaustif")
+        print(f"clearkey : audit de {len(targets)} actif(s) — {mode}", file=sys.stderr)
         # reveal collecté si on doit valider en direct OU afficher les secrets.
         reveal = [] if (args.check_live or args.show_secrets) else None
         progress = None if args.quiet else _make_progress()
-        findings, errors, reveal = scan(targets, opts, reveal=reveal, progress=progress)
+        if args.pages:
+            from . import bulk
+            engine = bulk.scan_pages_async if args.use_async else bulk.scan_pages
+            findings, errors, reveal = engine(targets, opts, reveal=reveal, progress=progress)
+        else:
+            findings, errors, reveal = scan(targets, opts, reveal=reveal, progress=progress)
         if not args.quiet:
             print("", file=sys.stderr)  # ligne vide avant le rapport
 

@@ -27,7 +27,17 @@ case "${own,,}" in oui|o|yes|y) ;; *) echo "Annulé."; exit 1 ;; esac
 STAMP="$("$PY" -c "import datetime;print(datetime.datetime.now().strftime('%Y%m%d-%H%M%S'))")"
 OUT="resultats/$STAMP"
 
-PYTHONPATH=. "$PY" -m clearkey "${TARGETS[@]}" \
+# --- Grande liste ? → mode page par page + async (rapide, poli, sans re-crawl) -
+MODE=()
+if [ ${#TARGETS[@]} -eq 1 ] && [ -f "${TARGETS[0]}" ]; then
+  n="$(grep -cE '^[[:space:]]*[^#[:space:]]' "${TARGETS[0]}" 2>/dev/null || echo 0)"
+  if [ "${n:-0}" -gt 1000 ]; then
+    MODE=(--pages --async)
+    echo "Grande liste détectée ($n URL) → mode page par page (async)."
+  fi
+fi
+
+PYTHONPATH=. "$PY" -m clearkey "${TARGETS[@]}" "${MODE[@]}" \
   --check-live --i-own-these-assets --out-dir "$OUT"
 rc=$?
 

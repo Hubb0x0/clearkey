@@ -76,6 +76,33 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--fail-on {critical,high,medium,low,info,none}` | code de sortie 1 pour la CI |
 | `-f {table,json,html,sarif,junit}` | format de sortie |
 | `--quiet` | masquer l'avancement en direct |
+| `--by-host` | réduire la liste aux hôtes distincts, scanner chaque **site** une fois (exhaustif) |
+| `--pages` | **mode liste de pages** : fetch exactement chaque URL une fois (sans re-crawl), groupé par hôte et poli |
+| `--async` | avec `--pages` : ordonnancer les fetches via **asyncio** (plafond = `--workers`) |
+
+### Grandes listes d'URL (dizaines de milliers)
+
+Donner des dizaines de milliers d'URL en mode exhaustif est un contresens :
+chaque URL relancerait un crawl complet, et si la liste ne couvre que quelques
+hôtes, les sites sont martelés. Deux modes adaptés :
+
+```bash
+# Scanner chaque SITE une fois (dédupe par hôte, exhaustif) :
+clearkey liste.txt --by-host --check-live --i-own-these-assets --out-dir resultats/run
+
+# Scanner EXACTEMENT chaque page de la liste, une fois, groupé par hôte :
+clearkey liste.txt --pages --async --check-live --i-own-these-assets --out-dir resultats/run
+```
+
+`scan.sh` / `scan.bat` basculent automatiquement en `--pages --async` au-delà de
+1000 URL. Le mode page par page reste **séquentiel par hôte** (poli, `--delay`),
+les hôtes en parallèle (`--workers`).
+
+> **async** : clearkey reste 100 % stdlib. `urllib` étant synchrone, `--async`
+> ordonnance les fetches via `asyncio` mais délègue chaque fetch bloquant à un
+> thread (`asyncio.to_thread`). L'intérêt est l'ordonnancement fin et un plafond
+> de concurrence précis sur des dizaines de milliers de pages — pas un socket
+> non bloquant. Sans `--async`, le même mode tourne sur un pool de threads.
 
 ### Affichage en direct
 

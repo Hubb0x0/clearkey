@@ -1,0 +1,61 @@
+"""Modes grande échelle : dédupe par hôte, liste de pages (threads + async).
+Tout est mocké — aucune requête réseau."""
+from clearkey import bulk
+from clearkey.scan import Options
+from tests.conftest import FakeResp, FakeHttp
+
+SECRET = "SG.AbCdEfGh12345678.ZzYyXxWw0011223344556677889900aabbCCddEE"
+
+
+def _route(url, method):
+    # chaque page porte un secret SendGrid dans un petit JSON
+    body = b'{"SENDGRID_API_KEY":"' + SECRET.encode() + b'"}'
+    return FakeResp(body=body, ctype="application/json", url=url)
+
+
+# --- dédupe par hôte --------------------------------------------------------
+def test_hosts_dedupes_to_roots():
+    urls = ["http://a.com/x", "http://a.com/y", "https://b.org/1",
+            "https://b.org/2", "http://a.com/z"]
+    assert bulk.hosts(urls) == ["http://a.com", "https://b.org"]
+
+
+def test_group_by_host_preserves_pages():
+    urls = ["http://a.com/x", "http://b.org/1", "http://a.com/y"]
+    g = bulk.group_by_host(urls)
+    assert list(g) == ["a.com", "b.org"]
+    assert g["a.com"] == ["http://a.com/x", "http://a.com/y"]
+
+
+# --- mode liste de pages (threads) ------------------------------------------
+def test_scan_pages_threads_fetches_each_once_no_crawl():
+    client = FakeHttp(_route)
+    urls = ["http://a.com/1", "http://a.com/2", "http://b.org/x"]
+    opts = Options(workers=4)
+    findings, errors, _ = bulk.scan_pages(urls, opts, reveal=[], client_factory=lambda: client)
+    # exactement 3 fetches (une par URL), aucun chemin deviné en plus
+    assert [u for u, _m in client.calls] == urls
+    assert any(f.rule == "SMTP_CREDENTIAL" for f in findings)
+    # aucune valeur de secret dans les findings
+    assert all(SECRET not in f.title and SECRET not in f.source for f in findings)
+
+
+def test_scan_pages_progress_events():
+    client = FakeHttp(_route)
+    events = []
+    bulk.scan_pages(["http://a.com/1", "http://a.com/2"], Options(workers=2),
+                    reveal=[], progress=events.append, client_factory=lambda: client)
+    kinds = [e["kind"] for e in events]
+    assert "host_start" in kinds and "host_done" in kinds
+    done = [e for e in events if e["kind"] == "host_done"][0]
+    assert done["host"] == "a.com" and done["pages"] == 2
+
+
+# --- mode liste de pages (async) --------------------------------------------
+def test_scan_pages_async_same_results_as_threads():
+    c1, c2 = FakeHttp(_route), FakeHttp(_route)
+    urls = ["http://a.com/1", "http://a.com/2", "http://b.org/x"]
+    f_thr, _, _ = bulk.scan_pages(urls, Options(workers=4), reveal=[], client_factory=lambda: c1)
+    f_asy, _, _ = bulk.scan_pages_async(urls, Options(workers=4), reveal=[], client_factory=lambda: c2)
+    assert {f.rule for f in f_thr} == {f.rule for f in f_asy}
+    assert [u for u, _m in c2.calls] == urls           # chaque URL une fois
