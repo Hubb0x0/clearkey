@@ -43,6 +43,13 @@ _RAW = [
      r"\bsq0(?:csp|atp)-[0-9A-Za-z_-]{22,}"),
     ("PAYPAL_TOKEN", "HIGH", "Jeton d'accès PayPal/Braintree",
      r"\baccess_token\$production\$[0-9a-z]{16}\$[0-9a-f]{32}\b"),
+    ("RAZORPAY_LIVE", "HIGH", "Clé secrète Razorpay (live)",
+     r"\brzp_live_[0-9A-Za-z]{10,}"),
+    ("RAZORPAY_TEST", "MEDIUM", "Clé secrète Razorpay (test)",
+     r"\brzp_test_[0-9A-Za-z]{10,}"),
+    ("LARAVEL_APP_KEY", "HIGH",
+     "Clé d'application Laravel (base64 — déchiffre sessions/cookies, forge des jetons)",
+     r"\bbase64:[A-Za-z0-9+/]{20,}="),
     # --- Secret client OAuth Google (format fixe) ---------------------------
     ("GOOGLE_OAUTH_SECRET", "HIGH", "Secret client OAuth Google",
      r"\bGOCSPX-[A-Za-z0-9_-]{20,}"),

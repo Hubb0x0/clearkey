@@ -54,3 +54,16 @@ def test_reveal_channel_collects_line_but_findings_do_not():
     findings = scan_blob(Blob("s.env", txt, True), reveal=reveal)
     assert reveal and "RealLookingValue12345" in reveal[0][1]
     assert all("RealLookingValue12345" not in f.title for f in findings)
+
+
+def test_laravel_app_key_et_razorpay():
+    """Couverture des env Laravel (APP_KEY) et paiement (Razorpay)."""
+    from clearkey import detect
+    from clearkey.sources import Blob
+    env = ("APP_KEY=base64:kR7vWqZ2mB9pLxN4tG6hJsD8cF3yA5uE0iO7wQ2nMx=\n"
+           "RAZORPAY_KEY=rzp_live_Hq7Zk2Wp9Lm4Nx\n"
+           "RAZORPAY_TEST=rzp_test_Zb3Yx8Qw1Rt6Uv\n")
+    rules = {f.rule for f in detect.scan_blob(Blob("https://x/.env", env, True), [])}
+    assert "LARAVEL_APP_KEY" in rules
+    assert "RAZORPAY_LIVE" in rules
+    assert "RAZORPAY_TEST" in rules
