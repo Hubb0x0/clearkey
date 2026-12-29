@@ -217,9 +217,12 @@ def _context_lines(lines: list[str], i: int) -> list[str]:
     return out
 
 
+MAX_SCAN_LINE = 200_000   # on ne scanne que le début d'une ligne géante (minifié)
+
+
 def scan_text_lines(text: str, bare: bool = False) -> list[tuple]:
     """(règle, titre, confiance, fournisseur, LIGNE, contexte) par identifiant."""
-    lines = text.splitlines()
+    lines = [ln if len(ln) <= MAX_SCAN_LINE else ln[:MAX_SCAN_LINE] for ln in text.splitlines()]
     out = []
     for i in range(len(lines)):
         if hit := _match(lines, i, bare):

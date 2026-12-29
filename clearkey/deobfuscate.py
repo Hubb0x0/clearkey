@@ -18,10 +18,15 @@ SCAN_CAP = 500_000      # on ne dé-obfusque que le début des très gros blobs
 MAX_CANDIDATES = 400    # tentatives base64 max
 MAX_DECODED = 200_000   # octets décodés cumulés max
 MIN_B64 = 24            # longueur mini d'un blob base64 candidat
+MAX_LITERALS = 20_000   # nombre de littéraux examinés pour les concaténations
 
 _B64 = re.compile(r"[A-Za-z0-9+/]{%d,}={0,2}" % MIN_B64)
-_STR = re.compile(r"""(["'])((?:\\.|(?!\1).)*)\1""")
-_CONCAT = re.compile(r"""(["'])(?:\\.|(?!\1).)*\1(?:\s*\+\s*(["'])(?:\\.|(?!\2).)*\2)+""")
+# Littéral de chaîne, forme NON AMBIGUË : la classe exclut à la fois le guillemet
+# et le backslash, donc `\\.` et « autre caractère » ne se chevauchent jamais →
+# aucun backtracking possible (linéaire). L'ancienne forme (?:\\.|(?!\1).)* se
+# chevauchait sur un backslash et explosait sur du JS minifié non fermé.
+_STR = re.compile(r"""[\"](?:[^\"\\]|\\.)*[\"]|['](?:[^'\\]|\\.)*[']""")
+_PLUS = re.compile(r"\s*\+\s*")   # séparateur de concaténation « "a" + "b" »
 _FROMCHAR = re.compile(r"String\.fromCharCode\s*\(\s*([0-9xX,\s]+?)\)")
 
 
@@ -59,11 +64,25 @@ def expand(text: str) -> list[str]:
             out.append(frag)
             budget -= len(frag)
 
-    # 2) concaténations de chaînes réassemblées
-    for m in _CONCAT.finditer(src):
-        joined = "".join(content for _q, content in _STR.findall(m.group(0)))
-        if len(joined) >= 8:
-            out.append(joined)
+    # 2) concaténations de chaînes réassemblées ("a" + "b" + "c" → "abc").
+    # On repère les littéraux (bornés) et on fusionne ceux séparés UNIQUEMENT par
+    # un « + ». Parcours LINÉAIRE des positions : aucun backtracking possible.
+    lits = _STR.finditer(src)
+    prev = None  # (fin, contenu-accumulé, nb-morceaux)
+    examined = 0
+    for mm in lits:
+        examined += 1
+        if examined > MAX_LITERALS:
+            break
+        content = mm.group(0)[1:-1]   # retire les guillemets délimiteurs
+        if prev and _PLUS.fullmatch(src[prev[0]:mm.start()]):
+            prev = (mm.end(), prev[1] + content, prev[2] + 1)
+        else:
+            if prev and prev[2] >= 2 and len(prev[1]) >= 8:
+                out.append(prev[1])
+            prev = (mm.end(), content, 1)
+    if prev and prev[2] >= 2 and len(prev[1]) >= 8:
+        out.append(prev[1])
 
     # 3) String.fromCharCode(...)
     for m in _FROMCHAR.finditer(src):
