@@ -90,3 +90,11 @@ def test_run_uses_runner(monkeypatch):
         assert any(f.rule == "TRUFFLEHOG:AWS" for f in fs) and errs == []
     finally:
         s.cleanup()
+
+
+def test_parse_tolerates_non_string_file_field():
+    # Un champ "file" non-str (format TruffleHog modifié / JSONL corrompu) ne doit
+    # PAS lever : parse/run promettent « ne lève jamais ».
+    js = '{"DetectorName":"AWS","Verified":false,"SourceMetadata":{"Data":{"Filesystem":{"file":123}}}}'
+    fs = trufflehog.parse(js, _Sink())
+    assert fs and fs[0].rule == "TRUFFLEHOG:AWS"

@@ -81,7 +81,7 @@ def _location(o: dict, sink, root: str) -> str:
             fsd = data.get("Filesystem")
             if isinstance(fsd, dict):
                 f = fsd.get("file")
-                if f:
+                if isinstance(f, str) and f:   # un "file" non-str ne doit pas lever
                     return (sink.origin_of(f) if sink else None) or f
     return root
 
