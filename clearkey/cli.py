@@ -195,6 +195,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="temps mur max du processus trufflehog (s)")
     p.add_argument("--trufflehog-only-verified", action="store_true",
                    help="ne garder que les secrets VÉRIFIÉS vivants (anti-faux-positifs)")
+    p.add_argument("--aggressive", action="store_true",
+                   help="mode offensif (vos actifs only) : Nuclei DAST/intrusive + "
+                        "WPScan énumération agressive & brute force")
+    p.add_argument("--wpscan-passwords", default="", metavar="CHEMIN",
+                   help="wordlist de mots de passe WPScan → active le brute force (avec --aggressive)")
+    p.add_argument("--wpscan-usernames", default="admin", metavar="COMPTES",
+                   help="comptes à forcer par WPScan (défaut admin)")
     p.add_argument("--no-cleartext-file", action="store_true",
                    help="ne pas écrire secrets-en-clair.txt dans --out-dir")
     p.add_argument("--i-own-these-assets", action="store_true",
@@ -321,6 +328,9 @@ def main(argv=None) -> int:
         opts.trufflehog_args = args.trufflehog_args
         opts.trufflehog_timeout = args.trufflehog_timeout
         opts.trufflehog_only_verified = args.trufflehog_only_verified
+        opts.aggressive = args.aggressive
+        opts.wpscan_passwords = args.wpscan_passwords
+        opts.wpscan_usernames = args.wpscan_usernames
         from .integrations import resolve_binaries
         resolve_binaries(opts, emit=lambda m: print(m, file=sys.stderr))
 

@@ -51,3 +51,10 @@ def test_resolve_trufflehog_present(monkeypatch):
     msgs = []
     resolve_binaries(o, emit=msgs.append)
     assert o.trufflehog_bin == "/usr/bin/trufflehog"
+
+
+def test_parser_has_aggressive_flags():
+    a = build_parser().parse_args(
+        ["ex.com", "--aggressive", "--wpscan-passwords", "/w/p.txt",
+         "--wpscan-usernames", "root"])
+    assert a.aggressive and a.wpscan_passwords == "/w/p.txt" and a.wpscan_usernames == "root"

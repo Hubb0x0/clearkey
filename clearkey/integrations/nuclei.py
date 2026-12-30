@@ -13,6 +13,13 @@ from . import runner
 SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM",
             "low": "LOW", "info": "INFO", "unknown": "INFO"}
 
+# Préréglage agressif (opt-in --aggressive) : fuzzing/DAST (SQLi/XSS/SSTI via les
+# templates DAST), sondes intrusives et essais d'identifiants par défaut. L'OOB
+# (Interactsh) est déjà actif par défaut dans Nuclei. Injecté AVANT les
+# --nuclei-args de l'utilisateur, qui peuvent donc l'affiner/le surcharger.
+_AGGRESSIVE = ["-dast", "-fuzzing-mode", "multiple", "-fuzzing-type", "replace",
+               "-tags", "intrusive,default-login"]
+
 
 def parse(stdout: str, root: str) -> list[Finding]:
     """Une ligne JSONL = une vulnérabilité. Lignes vides/illisibles ignorées."""
@@ -44,6 +51,8 @@ def run(root: str, opts) -> tuple[list[Finding], list[str]]:
     `opts.nuclei_bin` résolu (non None)."""
     argv = [opts.nuclei_bin, "-jsonl", "-silent", "-duc",
             "-timeout", str(opts.timeout), "-u", root]
+    if getattr(opts, "aggressive", False):
+        argv += _AGGRESSIVE
     argv += runner.split_args(opts.nuclei_args or "")
     if getattr(opts, "delay", 0.0):
         # Débit ~ 1 requête / delay seconde (au moins 1/s), plafond de politesse.

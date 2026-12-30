@@ -69,3 +69,45 @@ def test_run_swallows_benign_vuln_found_exit(monkeypatch):
         wpscan_api_token = ""
     fs, errs = wpscan.run("https://ex.com", O())
     assert fs and not errs   # code 5 = vulnérabilités trouvées, pas une erreur
+
+
+def _cap_runner(monkeypatch, cap):
+    monkeypatch.setattr(wpscan.runner, "run_tool",
+                        lambda argv, t: (cap.__setitem__("argv", argv) or ("", None)))
+
+
+def test_run_aggressive_enumerates_without_wordlist(monkeypatch):
+    cap = {}
+    _cap_runner(monkeypatch, cap)
+
+    class O:
+        wpscan_bin = "wpscan"
+        wpscan_args = ""
+        wpscan_timeout = 600
+        wpscan_api_token = ""
+        aggressive = True
+        wpscan_passwords = ""
+        wpscan_usernames = "admin"
+    wpscan.run("https://ex.com", O())
+    argv = cap["argv"]
+    assert "--enumerate" in argv and "--plugins-detection" in argv
+    assert "--passwords" not in argv          # pas de wordlist → pas de brute force
+
+
+def test_run_aggressive_bruteforce_with_wordlist(monkeypatch):
+    cap = {}
+    _cap_runner(monkeypatch, cap)
+
+    class O:
+        wpscan_bin = "wpscan"
+        wpscan_args = ""
+        wpscan_timeout = 600
+        wpscan_api_token = ""
+        aggressive = True
+        wpscan_passwords = "/wordlists/p.txt"
+        wpscan_usernames = "admin"
+    wpscan.run("https://ex.com", O())
+    argv = cap["argv"]
+    assert argv[argv.index("--passwords") + 1] == "/wordlists/p.txt"
+    assert argv[argv.index("--usernames") + 1] == "admin"
+    assert "--password-attack" in argv

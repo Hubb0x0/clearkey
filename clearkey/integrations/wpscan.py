@@ -91,6 +91,17 @@ def run(root: str, opts) -> tuple[list[Finding], list[str]]:
     argv = [opts.wpscan_bin, "--url", root, "--format", "json", "--no-banner"]
     if tok:
         argv += ["--api-token", tok]
+    if getattr(opts, "aggressive", False):
+        # Énumération agressive (plugins/thèmes vulnérables, timthumbs, config
+        # backups, dump db, utilisateurs, media). Brute force UNIQUEMENT si une
+        # wordlist est fournie (sinon WPScan n'a rien à essayer).
+        argv += ["--enumerate", "vp,vt,tt,cb,dbe,u,m",
+                 "--plugins-detection", "aggressive"]
+        pwlist = getattr(opts, "wpscan_passwords", "") or ""
+        if pwlist:
+            users = getattr(opts, "wpscan_usernames", "") or "admin"
+            argv += ["--passwords", pwlist, "--usernames", users,
+                     "--password-attack", "wp-login"]
     argv += runner.split_args(opts.wpscan_args or "")
     stdout, err = runner.run_tool(argv, opts.wpscan_timeout)
     findings = parse(stdout, root)

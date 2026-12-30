@@ -55,6 +55,11 @@ class Options:
     trufflehog_args: str = ""
     trufflehog_timeout: int = 600
     trufflehog_only_verified: bool = False   # --trufflehog-only-verified
+    # Préréglage offensif (opt-in --aggressive) : pousse Nuclei (DAST/intrusive)
+    # et WPScan (énumération agressive + brute force si wordlist). Vos actifs only.
+    aggressive: bool = False
+    wpscan_passwords: str = ""    # wordlist de mots de passe → active le brute force
+    wpscan_usernames: str = "admin"  # comptes à forcer (avec wpscan_passwords)
 
     @classmethod
     def fast(cls, **kw):
