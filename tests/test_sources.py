@@ -114,6 +114,71 @@ def test_wordlist_paths_probed(make_client):
     assert any(u.endswith("/weird.bak") for u in urls)
 
 
+# --- endpoints : APIs POST (interrogation pure, avec capture) ----------------
+def test_graphql_introspection_captured(make_client):
+    schema = b'{"data":{"__schema":{"queryType":{"name":"Query"}}}}'
+
+    def route(url, method):
+        if url.endswith("/graphql") and method == "POST":
+            return FakeResp(body=schema, ctype="application/json")
+        return None
+
+    b, f, _ = endpoints.collect(_ctx(make_client(route)))
+    assert any(x.rule == "GRAPHQL_INTROSPECTION" for x in f)
+    assert any("/graphql" in bl.source and "__schema" in bl.text for bl in b)   # capturé
+
+
+def test_graphql_suggestions_fallback(make_client):
+    body = b'{"errors":[{"message":"Cannot query field zzz. Did you mean password?"}]}'
+
+    def route(url, method):
+        if url.endswith("/graphql") and method == "POST":
+            return FakeResp(body=body, ctype="application/json")
+        return None
+
+    _, f, _ = endpoints.collect(_ctx(make_client(route), aggressive_discovery=True))
+    assert any(x.rule == "GRAPHQL_SUGGESTIONS" for x in f)
+
+
+def test_rpc_discovery_captured(make_client):
+    body = b'{"jsonrpc":"2.0","id":1,"result":{"openrpc":"1.2.6","methods":[{"name":"admin_peers"}]}}'
+
+    def route(url, method):
+        if url.endswith("/rpc") and method == "POST":
+            return FakeResp(body=body, ctype="application/json")
+        return None
+
+    b, f, _ = endpoints.collect(_ctx(make_client(route), aggressive_discovery=True))
+    assert any(x.rule == "RPC_EXPOSED" and x.source.endswith("/rpc") for x in f)
+    assert any("openrpc" in bl.text for bl in b)
+
+
+def test_datastore_open_captured(make_client):
+    body = (b'{"took":1,"hits":{"total":{"value":1},'
+            b'"hits":[{"_index":"logs","_source":{"smtp_password":"x"}}]}}')
+
+    def route(url, method):
+        if url.endswith("/_search") and method == "POST":
+            return FakeResp(body=body, ctype="application/json")
+        return None
+
+    b, f, _ = endpoints.collect(_ctx(make_client(route), aggressive_discovery=True))
+    assert any(x.rule == "DATASTORE_OPEN" for x in f)
+    assert any("_index" in bl.text for bl in b)            # capturé → scannable
+
+
+def test_post_apis_gated_off(make_client):
+    def route(url, method):
+        return FakeResp(body=b'{"hits":{"hits":[]},"_index":"x","result":"openrpc"}',
+                        ctype="application/json")
+
+    c = make_client(route)
+    endpoints.collect(_ctx(c))                              # agressif OFF
+    called = [u for (u, _m) in c.calls]
+    assert not any(u.endswith("/_search") for u in called)
+    assert not any(u.endswith("/rpc") for u in called)
+
+
 # --- endpoints : niveau A étendu (misconfig prouvable par GET) ---------------
 def test_misconfig_installer_flagged(make_client):
     def route(url, method):

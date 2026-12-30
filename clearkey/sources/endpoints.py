@@ -25,6 +25,20 @@ GRAPHQL = ["/graphql", "/api/graphql", "/v1/graphql", "/query"]
 SECRET_HEADERS = ["X-Api-Key", "X-API-Key", "Apikey", "X-Auth-Token", "X-Access-Token",
                   "X-Amz-Security-Token", "X-Secret", "X-Token", "Authorization"]
 _INTROSPECTION = b'{"query":"{__schema{queryType{name}}}"}'
+# --- APIs qui ne répondent qu'en POST (interrogation pure, aucune action) ------
+_POST_CAP = 16000                 # capture bornée d'une réponse POST (lecture)
+_JSON_CT = {"Content-Type": "application/json"}
+# #1 GraphQL : sonde bénigne qui déclenche les suggestions de champs quand
+#    l'introspection est coupée → fuite de schéma, SANS exécution (erreur de
+#    validation : le champ n'existe pas, la requête n'est jamais exécutée).
+_GQL_SUGGEST = b'{"query":"{ __clearkey_probe_field__ }"}'
+# #2 JSON-RPC : énumération des méthodes d'un RPC interne exposé.
+RPC_PATHS = ["/rpc", "/jsonrpc", "/api/rpc", "/api/jsonrpc", "/json_rpc", "/api/v1/rpc"]
+_RPC_DISCOVER = b'{"jsonrpc":"2.0","id":1,"method":"rpc.discover","params":[]}'
+_RPC_LIST = b'{"jsonrpc":"2.0","id":1,"method":"system.listMethods","params":[]}'
+# #3 Elasticsearch/OpenSearch : index ouvert (requête vide, taille bornée).
+ES_PATHS = ["/_search", "/_all/_search"]
+_ES_QUERY = b'{"query":{"match_all":{}},"size":5}'
 
 # --- Zone grise « max » (lecture seule, --deep-paths/--thorough) --------------
 AGGR_ACTUATOR = ["/manage/env", "/management/env", "/admin/env", "/actuator/env/",
@@ -167,16 +181,68 @@ def collect(ctx: Ctx):
             if "json" in ctype or r.body.lstrip()[:1] in (b"{", b"["):
                 blobs.append(Blob(ctx.root + path, r.body.decode("utf-8", "replace"), True))
 
-    # 4. introspection GraphQL (POST lecture seule) — signale seulement si ouverte.
+    # 4. GraphQL (POST interrogation) : introspection si ouverte, sinon sonde de
+    #    suggestions (fuite de schéma). On CAPTURE le schéma renvoyé (scanné pour
+    #    secrets : valeurs par défaut, descriptions…).
     for path in GRAPHQL:
         try:
             r = c.fetch(ctx.root + path, method="POST", follow=False,
-                        headers={"Content-Type": "application/json"}, data=_INTROSPECTION)
+                        headers=_JSON_CT, data=_INTROSPECTION)
         except FetchError:
             continue
         if r.status == 200 and b"__schema" in r.body:
+            blobs.append(Blob(ctx.root + path, r.body[:_POST_CAP].decode("utf-8", "replace"), False))
             findings.append(Finding("GRAPHQL_INTROSPECTION", "LOW", "high", "exposure",
                                     f"Introspection GraphQL activée : {path}", ctx.root + path))
+        elif aggr:
+            try:
+                r2 = c.fetch(ctx.root + path, method="POST", follow=False,
+                             headers=_JSON_CT, data=_GQL_SUGGEST)
+            except FetchError:
+                continue
+            if r2.status in (200, 400) and r2.body and b"Did you mean" in r2.body:
+                blobs.append(Blob(ctx.root + path, r2.body[:_POST_CAP].decode("utf-8", "replace"), False))
+                findings.append(Finding("GRAPHQL_SUGGESTIONS", "MEDIUM", "high", "exposure",
+                                        f"GraphQL : suggestions de champs actives (fuite de schéma) : {path}",
+                                        ctx.root + path))
+
+    # 4b. JSON-RPC interne exposé : énumération des méthodes (POST, aucune n'est
+    #     appelée). Capture bornée de la liste renvoyée.
+    if aggr:
+        for path in RPC_PATHS:
+            hit = None
+            for probe in (_RPC_DISCOVER, _RPC_LIST):
+                try:
+                    r = c.fetch(ctx.root + path, method="POST", follow=False,
+                                headers=_JSON_CT, data=probe)
+                except FetchError:
+                    continue
+                if (r.status == 200 and r.body and b'"result"' in r.body and
+                        (b"openrpc" in r.body or b'"methods"' in r.body
+                         or b"listMethods" in r.body or b"system." in r.body)):
+                    hit = r
+                    break
+            if hit is not None:
+                blobs.append(Blob(ctx.root + path, hit.body[:_POST_CAP].decode("utf-8", "replace"), True))
+                findings.append(Finding("RPC_EXPOSED", "MEDIUM", "high", "exposure",
+                                        f"API JSON-RPC interne exposée (méthodes énumérables) : {path}",
+                                        ctx.root + path))
+
+    # 4c. Elasticsearch/OpenSearch ouvert : documents lisibles sans auth. On
+    #     CAPTURE un échantillon borné (scanné pour secrets) ; les VALEURS n'iront
+    #     qu'au canal reveal (--show-secrets), jamais dans un Finding ou un rapport.
+    if aggr:
+        for path in ES_PATHS:
+            try:
+                r = c.fetch(ctx.root + path, method="POST", follow=False,
+                            headers=_JSON_CT, data=_ES_QUERY)
+            except FetchError:
+                continue
+            if r.status == 200 and r.body and b'"hits"' in r.body and b'"_index"' in r.body:
+                blobs.append(Blob(ctx.root + path, r.body[:_POST_CAP].decode("utf-8", "replace"), True))
+                findings.append(Finding("DATASTORE_OPEN", "HIGH", "high", "exposure",
+                                        f"Datastore ouvert (documents lisibles sans auth) : {path}",
+                                        ctx.root + path))
 
     # 5. en-têtes de réponse (sur la page d'accueil si on l'a, sinon la racine).
     resp = ctx.home
