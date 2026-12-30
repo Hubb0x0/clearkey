@@ -65,7 +65,8 @@ class Options:
 
 
 def scan_url(base_url: str, client, opts: Options,
-             reveal: list | None = None, progress=None) -> tuple[list[Finding], list[str]]:
+             reveal: list | None = None, progress=None,
+             sink=None) -> tuple[list[Finding], list[str]]:
     """Analyse une URL. `client` est soit un objet Http, soit une FACTORY
     (callable sans argument) qui en fabrique un : chaque hôte reçoit alors son
     propre client, donc le --delay est appliqué PAR HÔTE et aucun état mutable
@@ -111,6 +112,8 @@ def scan_url(base_url: str, client, opts: Options,
         got = list(f)
         for blob in blobs:
             got += detect.scan_blob(blob, reveal)
+            if sink is not None:          # alimente TruffleHog avec le contenu récupéré
+                sink.add(blob.source, blob.text)
         findings += got
         errors += e
         total += len(got)
@@ -129,6 +132,11 @@ def _integration_tools(opts):
         from .integrations import wpscan
         tools.append(("wpscan", wpscan.run))
     return tools
+
+
+def _trufflehog_enabled(opts) -> bool:
+    """TruffleHog actif ssi son binaire a été résolu (passe post-collecte)."""
+    return bool(getattr(opts, "trufflehog_bin", None))
 
 
 def run_integrations(roots, opts, progress=None) -> tuple[list[Finding], list[str]]:
@@ -170,6 +178,12 @@ def scan(urls: list[str], opts: Options,
     if reveal is None and opts.check_live:
         reveal = []
     findings, errors = [], []
+    # TruffleHog : un seul ContentSink partagé pour tout le run, alimenté pendant
+    # le scan (scan_url), puis scanné APRÈS la collecte ; nettoyé en finally.
+    sink = None
+    if _trufflehog_enabled(opts):
+        from .integrations import trufflehog
+        sink = trufflehog.ContentSink()
     # Intégrations (Nuclei/WPScan) : lancées EN PARALLÈLE du scan natif, dans un
     # thread de fond, bornées par integration_workers ; jointes avant le dédoublon.
     integ: dict = {}
@@ -184,7 +198,7 @@ def scan(urls: list[str], opts: Options,
         integ_thread.start()
     try:
         with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
-            jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress)) for u in urls]
+            jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress, sink)) for u in urls]
             for u, fut in jobs:
                 try:
                     f, e = fut.result()
@@ -197,6 +211,17 @@ def scan(urls: list[str], opts: Options,
                         checkpoint(list(findings))   # rapport partiel au fil de l'eau
                     except Exception:
                         pass
+        # Passe TruffleHog sur le contenu récupéré (le sink est désormais rempli).
+        if sink is not None:
+            from .integrations import trufflehog
+            tf, te = trufflehog.run(sink, opts)
+            findings += tf
+            errors += te
+            if checkpoint:
+                try:
+                    checkpoint(list(findings))
+                except Exception:
+                    pass
     finally:
         # Toujours joindre le thread d'intégration (même sur sortie anormale type
         # Ctrl-C) : sinon les processus nuclei/wpscan enfants resteraient orphelins.
@@ -210,6 +235,9 @@ def scan(urls: list[str], opts: Options,
                     checkpoint(list(findings))
                 except Exception:
                     pass
+        # Toujours supprimer le dossier temporaire du sink (contenu transitoire).
+        if sink is not None:
+            sink.cleanup()
     if opts.check_live and reveal:
         if progress:
             try:
