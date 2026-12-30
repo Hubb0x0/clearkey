@@ -178,12 +178,6 @@ def scan(urls: list[str], opts: Options,
     if reveal is None and opts.check_live:
         reveal = []
     findings, errors = [], []
-    # TruffleHog : un seul ContentSink partagé pour tout le run, alimenté pendant
-    # le scan (scan_url), puis scanné APRÈS la collecte ; nettoyé en finally.
-    sink = None
-    if _trufflehog_enabled(opts):
-        from .integrations import trufflehog
-        sink = trufflehog.ContentSink()
     # Intégrations (Nuclei/WPScan) : lancées EN PARALLÈLE du scan natif, dans un
     # thread de fond, bornées par integration_workers ; jointes avant le dédoublon.
     integ: dict = {}
@@ -196,6 +190,14 @@ def scan(urls: list[str], opts: Options,
             integ["r"] = run_integrations(roots, opts, progress)
         integ_thread = threading.Thread(target=_bg, daemon=True)
         integ_thread.start()
+    # TruffleHog : un seul ContentSink partagé pour tout le run, alimenté pendant
+    # le scan (scan_url), puis scanné APRÈS la collecte ; nettoyé en finally.
+    # Créé juste avant le try/finally pour qu'aucun dossier temp ne fuie si la
+    # mise en place ci-dessus échoue.
+    sink = None
+    if _trufflehog_enabled(opts):
+        from .integrations import trufflehog
+        sink = trufflehog.ContentSink()
     try:
         with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
             jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress, sink)) for u in urls]

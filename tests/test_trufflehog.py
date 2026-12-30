@@ -51,8 +51,8 @@ def test_sink_cleanup_removes_dir():
 # --- parse ------------------------------------------------------------------
 
 class _Sink:
-    def origin_of(self, f):
-        return {"abc123.txt": "https://ex.com/app.js"}.get(os.path.basename(f))
+    def origins_of(self, f):
+        return {"abc123.txt": ["https://ex.com/app.js"]}.get(os.path.basename(f), [])
 
 
 def test_parse_maps_detector_and_verified():
@@ -98,3 +98,45 @@ def test_parse_tolerates_non_string_file_field():
     js = '{"DetectorName":"AWS","Verified":false,"SourceMetadata":{"Data":{"Filesystem":{"file":123}}}}'
     fs = trufflehog.parse(js, _Sink())
     assert fs and fs[0].rule == "TRUFFLEHOG:AWS"
+
+
+# --- #2/#3 : multi-origine + pas de fuite du chemin temp ---------------------
+
+class _MultiSink:
+    def origins_of(self, f):
+        if os.path.basename(f) == "abc123.txt":
+            return ["https://a.com/x.js", "https://b.com/y.js"]
+        return []
+
+
+class _MissSink:
+    def origins_of(self, f):
+        return []
+
+
+def test_parse_emits_one_finding_per_origin_url():
+    line = ('{"DetectorName":"AWS","Verified":false,'
+            '"SourceMetadata":{"Data":{"Filesystem":{"file":"/t/abc123.txt"}}}}')
+    fs = trufflehog.parse(line, _MultiSink())
+    srcs = {f.source for f in fs if f.rule == "TRUFFLEHOG:AWS"}
+    assert srcs == {"https://a.com/x.js", "https://b.com/y.js"}   # les 2 URL, pas juste la 1re
+
+
+def test_parse_on_manifest_miss_uses_basename_not_temp_path():
+    line = ('{"DetectorName":"AWS",'
+            '"SourceMetadata":{"Data":{"Filesystem":{"file":"/tmp/clearkey-th-xyz/abc123.txt"}}}}')
+    fs = trufflehog.parse(line, _MissSink())
+    assert fs and "clearkey-th-xyz" not in fs[0].source   # pas le dossier temp
+    assert fs[0].source == "abc123.txt"                   # basename seul
+
+
+def test_sink_records_all_origins_for_same_content():
+    s = trufflehog.ContentSink()
+    try:
+        s.add("https://a.com/1", "même corps")
+        s.add("https://b.com/2", "même corps")   # doublon de contenu
+        name = os.listdir(s.dir)[0]
+        assert s.origins_of("/x/" + name) == ["https://a.com/1", "https://b.com/2"]
+        assert s.origin_of("/x/" + name) == "https://a.com/1"   # compat : la première
+    finally:
+        s.cleanup()
