@@ -40,13 +40,14 @@ if /i "%OWN%"=="y"   goto ok
 echo Annule. & pause & exit /b 1
 :ok
 
-rem --- Wordlist de brute force WPScan (facultative) --------------------------
+rem --- Wordlist de brute force WPScan (incluse par defaut) -------------------
 rem En Docker, le conteneur voit le dossier monte en /wordlists (voir README).
-rem Laisse vide pour sauter le brute force (seule l'enumeration agressive tourne).
+rem Entree = /wordlists/passwords.txt (liste de depart fournie) ; tape - pour aucun.
 set "BF="
-set /p "PWLIST=Wordlist de mots de passe WPScan pour le brute force (vide = aucun) : "
+set "PWLIST=/wordlists/passwords.txt"
+set /p "PWLIST=Wordlist WPScan [Entree=/wordlists/passwords.txt ; - pour aucun] : "
 set "PWLIST=!PWLIST:"=!"
-if not "!PWLIST!"=="" (
+if /i not "!PWLIST!"=="-" if not "!PWLIST!"=="" (
   set "USERS=admin"
   set /p "USERS=Compte(s) a forcer [admin] : "
   if "!USERS!"=="" set "USERS=admin"
