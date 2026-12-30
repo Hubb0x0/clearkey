@@ -101,6 +101,18 @@ def test_aggressive_pem_key_flagged(make_client):
     assert any(f.rule == "EXPOSED_FILE" and f.source.endswith("/id_rsa") for f in findings)
 
 
+# --- files : wordlist externe (--wordlist) -----------------------------------
+def test_wordlist_paths_probed(make_client):
+    def route(url, method):
+        return None
+
+    c = make_client(route)
+    files.collect(_ctx(c, mutations=False, wordlist_paths=("/custom-secret.conf", "/weird.bak")))
+    urls = [u for (u, _m) in c.calls]
+    assert any(u.endswith("/custom-secret.conf") for u in urls)
+    assert any(u.endswith("/weird.bak") for u in urls)
+
+
 # --- files : nouveaux chemins haute-signal (compte de service GCP, .pgpass) --
 def test_files_flags_gcp_service_account(make_client):
     sa = (b'{"type":"service_account","client_email":"x@y.iam.gserviceaccount.com",'

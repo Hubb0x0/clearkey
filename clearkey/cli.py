@@ -333,6 +333,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--deep-paths", action="store_true",
                    help="découverte GET étendue (lecture seule) : grandes listes de chemins "
                         "sensibles, endpoints de dump et sauvegardes — implicite avec --thorough")
+    p.add_argument("--wordlist", metavar="FICHIER",
+                   help="fichier de chemins à sonder en plus (un par ligne, # = commentaire, "
+                        "type SecLists) — GET lecture seule avec garde-fou soft-404")
     p.add_argument("--expand-subdomains", action="store_true",
                    help="découvrir les sous-domaines via Certificate Transparency (crt.sh) "
                         "et les ajouter aux cibles — VOS domaines uniquement")
@@ -443,6 +446,25 @@ def main(argv=None) -> int:
         opts.follow_assets = args.follow_assets
         opts.probe_host = args.probe_host
         opts.aggressive_discovery = args.deep_paths
+        if args.wordlist:
+            seen, wl = set(), []
+            try:
+                with open(args.wordlist, encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        pth = line.strip()
+                        if not pth or pth.startswith("#"):
+                            continue
+                        if not pth.startswith("/"):
+                            pth = "/" + pth
+                        if pth not in seen:
+                            seen.add(pth)
+                            wl.append(pth)
+                        if len(wl) >= 10000:
+                            break
+            except OSError as exc:
+                print(f"--wordlist : lecture impossible ({exc})", file=sys.stderr)
+            opts.wordlist_paths = tuple(wl)
+            print(f"--wordlist : {len(wl)} chemin(s) supplémentaire(s) à sonder", file=sys.stderr)
 
         if args.pages:
             mode = "liste de pages (async)" if args.use_async else "liste de pages"

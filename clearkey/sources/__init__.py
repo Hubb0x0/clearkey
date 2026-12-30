@@ -35,4 +35,5 @@ class Ctx:
     bucket_max_requests: int = 60        # plafond de requêtes de listing par URL
     bucket_max_objects: int = 15         # plafond d'objets récupérés par URL
     aggressive_discovery: bool = False   # max zone grise : surface de découverte GET étendue (lecture seule)
+    wordlist_paths: tuple = ()           # chemins supplémentaires d'une wordlist externe (--wordlist)
     field_errors: list = field(default_factory=list)

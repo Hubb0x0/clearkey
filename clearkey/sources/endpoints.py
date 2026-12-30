@@ -44,6 +44,8 @@ AGGR_DEBUG = [
     ("/horizon/api/stats", (b"throughput", b"queues"), "MEDIUM"),
     ("/rails/info/properties", (b"Ruby version", b"Rails version"), "MEDIUM"),
     ("/_profiler/phpinfo", (b"phpinfo()", b"PHP Version"), "HIGH"),
+    ("/debug/default/view", (b"Yii Debugger", b"yii\\debug", b"yii-debug"), "HIGH"),
+    ("/index.php?r=debug/default/view", (b"Yii Debugger", b"yii\\debug"), "HIGH"),
 ]
 
 

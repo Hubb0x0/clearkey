@@ -202,6 +202,7 @@ AGGRESSIVE_PATHS = {
     "/storage/logs/laravel.log": ("HIGH", _LOG), "/log/production.log": ("HIGH", _LOG),
     "/npm-debug.log": ("MEDIUM", _sig("npm", "error", "node_modules")),
     "/yarn-error.log": ("MEDIUM", _sig("yarn", "error")),
+    "/wp-content/debug.log": ("HIGH", _LOG),
     # dumps SQL texte (hors archives binaires, gérées ailleurs)
     "/install.sql": ("HIGH", _SQL), "/mysql.sql": ("HIGH", _SQL),
     "/latest.sql": ("CRITICAL", _SQL), "/db_backup.sql": ("CRITICAL", _SQL),
@@ -230,6 +231,9 @@ def collect(ctx: Ctx):
         probes += [(p, ("HIGH", None)) for p in mutation_paths()]
     if getattr(ctx, "aggressive_discovery", False):   # --deep-paths / --thorough
         probes += [(p, v) for p, v in AGGRESSIVE_PATHS.items() if p not in PATHS]
+    for p in getattr(ctx, "wordlist_paths", ()):      # --wordlist : signature générique
+        if p not in PATHS:
+            probes.append((p, ("HIGH", None)))
     for path, (sev, sig) in probes:
         try:
             r = ctx.client.fetch(ctx.root + path, follow=False)

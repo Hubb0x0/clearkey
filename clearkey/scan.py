@@ -38,6 +38,7 @@ class Options:
     follow_assets: bool = False   # JS même-domaine + source maps + SW/manifest
     probe_host: bool = False      # chemins sensibles + endpoints (actuator/phpinfo…) + exposition
     aggressive_discovery: bool = False  # max zone grise : surface de découverte GET étendue (lecture seule)
+    wordlist_paths: tuple = ()          # chemins supplémentaires d'une wordlist externe (--wordlist)
 
     @classmethod
     def fast(cls, **kw):
@@ -82,7 +83,8 @@ def scan_url(base_url: str, client, opts: Options,
               bucket_aggressive=opts.bucket_aggressive,
               bucket_max_requests=opts.bucket_max_requests,
               bucket_max_objects=opts.bucket_max_objects,
-              aggressive_discovery=opts.aggressive_discovery)
+              aggressive_discovery=opts.aggressive_discovery,
+              wordlist_paths=getattr(opts, "wordlist_paths", ()))
     total = 0
     for src in SOURCES:
         name = src.__name__.rsplit(".", 1)[-1]
