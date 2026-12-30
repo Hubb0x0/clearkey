@@ -40,9 +40,10 @@ if /i "%OWN%"=="y"   goto ok
 echo Annule. & pause & exit /b 1
 :ok
 
-rem --- Wordlist de brute force WPScan (incluse par defaut) -------------------
-rem En Docker, le conteneur voit le dossier monte en /wordlists (voir README).
-rem Entree = /wordlists/passwords.txt (liste de depart fournie) ; tape - pour aucun.
+rem --- Wordlist de brute force WPScan (proposee par defaut) ------------------
+rem Depose tes listes dans %USERPROFILE%\wordlists\ : le wrapper Docker les monte
+rem en /wordlists dans le conteneur WPScan (voir README). Le defaut ci-dessous
+rem suppose un fichier %USERPROFILE%\wordlists\passwords.txt ; tape - pour aucun.
 set "BF="
 set "PWLIST=/wordlists/passwords.txt"
 set /p "PWLIST=Wordlist WPScan [Entree=/wordlists/passwords.txt ; - pour aucun] : "
