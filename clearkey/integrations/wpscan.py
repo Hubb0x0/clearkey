@@ -8,8 +8,33 @@ from __future__ import annotations
 import json
 import os
 
+from ..http import effective_ua
 from ..model import Finding
 from . import runner
+
+
+def _http_args(opts) -> list:
+    """Options HTTP/furtivité globales traduites pour WPScan."""
+    out: list = []
+    if getattr(opts, "user_agent", "") or getattr(opts, "random_user_agent", False):
+        out += ["--user-agent", effective_ua(opts)]
+    for hdr in getattr(opts, "headers", ()) or ():
+        out += ["--headers", hdr]
+    ck = getattr(opts, "cookie", "") or ""
+    if ck:
+        out += ["--cookie-string", ck]
+    px = getattr(opts, "proxy", "") or ""
+    if px:
+        out += ["--proxy", px]
+    if getattr(opts, "insecure", False):
+        out += ["--disable-tls-checks"]
+    th = getattr(opts, "throttle", 0) or 0
+    if th > 0:
+        out += ["--throttle", str(th)]
+    if getattr(opts, "stealth", False):
+        out += ["--stealthy", "--detection-mode", "passive",
+                "--plugins-detection", "passive"]
+    return out
 
 
 def _cves(v: dict) -> str:
@@ -102,6 +127,7 @@ def run(root: str, opts) -> tuple[list[Finding], list[str]]:
             users = getattr(opts, "wpscan_usernames", "") or "admin"
             argv += ["--passwords", pwlist, "--usernames", users,
                      "--password-attack", "wp-login"]
+    argv += _http_args(opts)
     argv += runner.split_args(opts.wpscan_args or "")
     stdout, err = runner.run_tool(argv, opts.wpscan_timeout)
     findings = parse(stdout, root)

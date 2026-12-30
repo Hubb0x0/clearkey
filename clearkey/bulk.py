@@ -262,7 +262,7 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
     (appelé depuis le thread principal : pas de course)."""
     if reveal is None and opts.check_live:
         reveal = []
-    make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay))
+    make = client_factory or (lambda: Http.from_opts(opts))
     groups = group_by_host(urls)
     findings, errors = [], []
     lock = threading.Lock()   # findings partagé entre threads d'hôtes
@@ -347,7 +347,7 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
     reveal)."""
     if reveal is None and opts.check_live:
         reveal = []
-    make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay))
+    make = client_factory or (lambda: Http.from_opts(opts))
     groups = group_by_host(urls)
     findings, errors = [], []
     integ_sem = _integration_sem(opts)   # None si Nuclei/WPScan inactifs

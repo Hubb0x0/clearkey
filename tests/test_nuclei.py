@@ -72,3 +72,35 @@ def test_run_not_aggressive_has_no_dast(monkeypatch):
         aggressive = False
     nuclei.run("https://ex.com", O())
     assert "-dast" not in cap["argv"]   # comportement inchangé hors --aggressive
+
+
+def test_run_http_args_ua_header_cookie_proxy(monkeypatch):
+    cap = {}
+    monkeypatch.setattr(nuclei.runner, "run_tool",
+                        lambda argv, t: (cap.__setitem__("argv", argv) or ("", None)))
+
+    class O:
+        nuclei_bin = "nuclei"; nuclei_args = ""; nuclei_timeout = 300
+        timeout = 15; delay = 0.0; aggressive = False
+        user_agent = "MonBot/1"; random_user_agent = False
+        headers = ("X-Audit: clearkey",); cookie = "a=b"; proxy = "http://p:8080"
+        insecure = False; stealth = False; throttle = 500
+    nuclei.run("https://ex.com", O())
+    a = cap["argv"]
+    assert "-H" in a and "User-Agent: MonBot/1" in a and "X-Audit: clearkey" in a
+    assert "Cookie: a=b" in a
+    assert a[a.index("-proxy") + 1] == "http://p:8080"
+    assert "-rate-limit" in a            # throttle 500ms -> 2 req/s
+
+
+def test_run_no_http_args_by_default(monkeypatch):
+    cap = {}
+    monkeypatch.setattr(nuclei.runner, "run_tool",
+                        lambda argv, t: (cap.__setitem__("argv", argv) or ("", None)))
+
+    class O:
+        nuclei_bin = "nuclei"; nuclei_args = ""; nuclei_timeout = 300
+        timeout = 15; delay = 0.0; aggressive = False
+    nuclei.run("https://ex.com", O())
+    a = cap["argv"]
+    assert "-H" not in a and "-proxy" not in a   # UA par défaut non forcé

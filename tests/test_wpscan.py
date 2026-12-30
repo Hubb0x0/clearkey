@@ -111,3 +111,38 @@ def test_run_aggressive_bruteforce_with_wordlist(monkeypatch):
     assert argv[argv.index("--passwords") + 1] == "/wordlists/p.txt"
     assert argv[argv.index("--usernames") + 1] == "admin"
     assert "--password-attack" in argv
+
+
+def test_run_http_and_stealth_args(monkeypatch):
+    cap = {}
+    _cap_runner(monkeypatch, cap)
+
+    class O:
+        wpscan_bin = "wpscan"; wpscan_args = ""; wpscan_timeout = 600
+        wpscan_api_token = ""; aggressive = False
+        wpscan_passwords = ""; wpscan_usernames = "admin"
+        user_agent = "MonBot/1"; random_user_agent = False
+        headers = ("X-Audit: clearkey",); cookie = "a=b"; proxy = "http://p:8080"
+        insecure = True; stealth = True; throttle = 400
+    wpscan.run("https://ex.com", O())
+    a = cap["argv"]
+    assert a[a.index("--user-agent") + 1] == "MonBot/1"
+    assert a[a.index("--headers") + 1] == "X-Audit: clearkey"
+    assert a[a.index("--cookie-string") + 1] == "a=b"
+    assert a[a.index("--proxy") + 1] == "http://p:8080"
+    assert "--disable-tls-checks" in a
+    assert a[a.index("--throttle") + 1] == "400"
+    assert "--stealthy" in a and a[a.index("--detection-mode") + 1] == "passive"
+
+
+def test_run_no_http_args_by_default(monkeypatch):
+    cap = {}
+    _cap_runner(monkeypatch, cap)
+
+    class O:
+        wpscan_bin = "wpscan"; wpscan_args = ""; wpscan_timeout = 600
+        wpscan_api_token = ""; aggressive = False
+        wpscan_passwords = ""; wpscan_usernames = "admin"
+    wpscan.run("https://ex.com", O())
+    a = cap["argv"]
+    assert "--user-agent" not in a and "--proxy" not in a and "--stealthy" not in a

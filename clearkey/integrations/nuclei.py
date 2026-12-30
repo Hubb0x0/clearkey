@@ -7,8 +7,36 @@ from __future__ import annotations
 
 import json
 
+from ..http import effective_ua
 from ..model import Finding
 from . import runner
+
+
+def _http_args(opts) -> list:
+    """Options HTTP globales traduites pour Nuclei (UA/headers/cookie/proxy)."""
+    out: list = []
+    if getattr(opts, "user_agent", "") or getattr(opts, "random_user_agent", False):
+        out += ["-H", f"User-Agent: {effective_ua(opts)}"]
+    for hdr in getattr(opts, "headers", ()) or ():
+        out += ["-H", hdr]
+    ck = getattr(opts, "cookie", "") or ""
+    if ck:
+        out += ["-H", f"Cookie: {ck}"]
+    px = getattr(opts, "proxy", "") or ""
+    if px:
+        out += ["-proxy", px]
+    return out
+
+
+def _rate(opts) -> int:
+    """Débit max (req/s) : throttle (ms) > stealth > --delay. 0 = illimité."""
+    th = getattr(opts, "throttle", 0) or 0
+    if th > 0:
+        return max(1, int(1000.0 / th))
+    if getattr(opts, "stealth", False):
+        return 10
+    d = getattr(opts, "delay", 0.0)
+    return max(1, int(1.0 / d)) if d and d > 0 else 0
 
 SEVERITY = {"critical": "CRITICAL", "high": "HIGH", "medium": "MEDIUM",
             "low": "LOW", "info": "INFO", "unknown": "INFO"}
@@ -53,12 +81,11 @@ def run(root: str, opts) -> tuple[list[Finding], list[str]]:
             "-timeout", str(opts.timeout), "-u", root]
     if getattr(opts, "aggressive", False):
         argv += _AGGRESSIVE
+    argv += _http_args(opts)
+    rate = _rate(opts)
+    if rate:
+        argv += ["-rate-limit", str(rate)]
     argv += runner.split_args(opts.nuclei_args or "")
-    if getattr(opts, "delay", 0.0):
-        # Débit ~ 1 requête / delay seconde (au moins 1/s), plafond de politesse.
-        rate = max(1, int(1.0 / opts.delay)) if opts.delay > 0 else 0
-        if rate:
-            argv += ["-rate-limit", str(rate)]
     stdout, err = runner.run_tool(argv, opts.nuclei_timeout)
     findings = parse(stdout, root)
     errors = [f"nuclei {root} : {err}"] if err else []

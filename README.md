@@ -96,6 +96,12 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--aggressive` | **mode offensif** (vos actifs uniquement) : Nuclei DAST/intrusive + WPScan agressif |
 | `--wpscan-passwords CHEMIN` | wordlist WPScan → active le **brute force** (avec `--aggressive`) |
 | `--wpscan-usernames COMPTES` | comptes à forcer par WPScan (défaut `admin`) |
+| `--user-agent STR` / `--random-user-agent` | User-Agent fixe / aléatoire, **partout** (cœur + Nuclei + WPScan) |
+| `--header "K: V"` (répétable) / `--cookie "…"` | en-têtes / cookie ajoutés partout |
+| `--proxy URL` | proxy explicite, partout |
+| `--insecure` | désactive la vérification TLS (défaut : **activée**) |
+| `--stealth` | mode furtif anti-WAF : détection passive + lenteur |
+| `--throttle MS` | délai mini entre requêtes (ms), partout |
 | `--no-cleartext-file` | ne pas écrire `secrets-en-clair.txt` dans `--out-dir` |
 
 ### Grandes listes d'URL (dizaines de milliers)
@@ -224,6 +230,27 @@ ne voit pas vos fichiers Windows. Le wrapper monte `%USERPROFILE%\wordlists` en
 
 Lanceur clic : **`scan-aggressive.bat`** (demande la wordlist, met `--aggressive`
 et les timeouts élevés). Pour un scan normal, `scan.bat`.
+
+### Furtivité & HTTP (gérer les WAF) — s'applique à **tout le tool**
+
+Ces réglages s'appliquent au trafic **propre de clearkey** (ses GET/HEAD) **et**
+à Nuclei **et** à WPScan — un WAF bloque tout le monde, pas seulement WPScan.
+Tous opt-in ; sans eux, le comportement est identique à aujourd'hui.
+
+- **Identité** : `--user-agent "…"` (UA fixe) ou `--random-user-agent` (un UA
+  navigateur réaliste choisi une fois pour tout le scan) ; `--header "K: V"`
+  (répétable) ; `--cookie "a=b; c=d"`.
+- **Réseau** : `--proxy http://host:port` (proxy explicite, sinon
+  `$HTTP(S)_PROXY`) ; `--insecure` pour ignorer les erreurs TLS (désactivé par
+  défaut — n'affaiblit le TLS que si vous le passez).
+- **Volume / anti-WAF** : `--throttle MS` (délai mini entre requêtes) et
+  `--stealth` (préréglage furtif : détection **passive** côté WPScan, débit
+  réduit côté Nuclei, lenteur côté cœur). `--stealth` est l'opposé d'`--aggressive`
+  — ne les combinez pas.
+
+```powershell
+python -m clearkey https://monsite.com --i-own-these-assets --stealth --random-user-agent --proxy http://127.0.0.1:8080
+```
 
 ### Secrets en clair → `secrets-en-clair.txt`
 

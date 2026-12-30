@@ -202,6 +202,23 @@ def build_parser() -> argparse.ArgumentParser:
                    help="wordlist de mots de passe WPScan → active le brute force (avec --aggressive)")
     p.add_argument("--wpscan-usernames", default="admin", metavar="COMPTES",
                    help="comptes à forcer par WPScan (défaut admin)")
+    # Couche HTTP / furtivité globale (cœur + Nuclei + WPScan).
+    p.add_argument("--user-agent", default="", metavar="STR",
+                   help="User-Agent fixe (cœur + Nuclei + WPScan)")
+    p.add_argument("--random-user-agent", action="store_true",
+                   help="un User-Agent navigateur aléatoire pour tout le scan")
+    p.add_argument("--header", action="append", default=[], metavar="\"K: V\"",
+                   dest="headers", help="en-tête HTTP ajouté partout (répétable)")
+    p.add_argument("--cookie", default="", metavar="\"a=b; c=d\"",
+                   help="cookie envoyé partout")
+    p.add_argument("--proxy", default="", metavar="URL",
+                   help="proxy explicite (cœur + Nuclei + WPScan)")
+    p.add_argument("--insecure", action="store_true",
+                   help="désactive la vérification TLS (défaut : activée)")
+    p.add_argument("--stealth", action="store_true",
+                   help="mode furtif anti-WAF : détection passive + lenteur")
+    p.add_argument("--throttle", type=int, default=0, metavar="MS",
+                   help="délai mini entre requêtes, en ms (cœur + Nuclei + WPScan)")
     p.add_argument("--no-cleartext-file", action="store_true",
                    help="ne pas écrire secrets-en-clair.txt dans --out-dir")
     p.add_argument("--i-own-these-assets", action="store_true",
@@ -272,7 +289,7 @@ def main(argv=None) -> int:
         if args.expand_subdomains:
             from . import discover
             from .http import Http, host_of, normalize
-            dcli = Http(timeout=args.timeout)
+            dcli = Http.from_opts(args)   # UA/proxy/furtivité aussi sur crt.sh
             try:
                 extra = discover.expand(targets, dcli, host_of, normalize)
             finally:
@@ -331,6 +348,14 @@ def main(argv=None) -> int:
         opts.aggressive = args.aggressive
         opts.wpscan_passwords = args.wpscan_passwords
         opts.wpscan_usernames = args.wpscan_usernames
+        opts.user_agent = args.user_agent
+        opts.random_user_agent = args.random_user_agent
+        opts.headers = tuple(args.headers)
+        opts.cookie = args.cookie
+        opts.proxy = args.proxy
+        opts.insecure = args.insecure
+        opts.stealth = args.stealth
+        opts.throttle = args.throttle
         from .integrations import resolve_binaries
         resolve_binaries(opts, emit=lambda m: print(m, file=sys.stderr))
 

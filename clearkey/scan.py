@@ -60,6 +60,16 @@ class Options:
     aggressive: bool = False
     wpscan_passwords: str = ""    # wordlist de mots de passe → active le brute force
     wpscan_usernames: str = "admin"  # comptes à forcer (avec wpscan_passwords)
+    # Couche HTTP/furtivité globale (cœur + Nuclei + WPScan). Tous opt-in ;
+    # sans eux, en-têtes et argv identiques à aujourd'hui.
+    user_agent: str = ""          # UA fixe partout
+    random_user_agent: bool = False  # un UA navigateur aléatoire par run
+    headers: tuple = ()           # en-têtes "K: V" ajoutés (répétable)
+    cookie: str = ""              # cookie envoyé partout
+    proxy: str = ""               # proxy explicite (sinon $HTTP(S)_PROXY)
+    insecure: bool = False        # désactive la vérif TLS (défaut OFF)
+    stealth: bool = False         # préréglage furtif (anti-WAF)
+    throttle: int = 0             # délai mini entre requêtes (ms)
 
     @classmethod
     def fast(cls, **kw):
@@ -179,7 +189,7 @@ def scan(urls: list[str], opts: Options,
     # Factory : un client HTTP neuf par hôte (pas d'objet partagé entre threads ;
     # le --delay cadence chaque hôte indépendamment).
     def make_client():
-        return Http(timeout=opts.timeout, delay=opts.delay)
+        return Http.from_opts(opts)
     if reveal is None and opts.check_live:
         reveal = []
     findings, errors = [], []
