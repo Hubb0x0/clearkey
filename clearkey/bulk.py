@@ -174,7 +174,8 @@ def _host_enrich(cli, first_url, opts, reveal):
               mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets,
               bucket_aggressive=opts.bucket_aggressive,
               bucket_max_requests=opts.bucket_max_requests,
-              bucket_max_objects=opts.bucket_max_objects)
+              bucket_max_objects=opts.bucket_max_objects,
+              aggressive_discovery=getattr(opts, "aggressive_discovery", False))
     mods = []
     if getattr(opts, "follow_assets", False):
         mods.append(_pages)                       # scripts (home) + source maps + SW/manifest

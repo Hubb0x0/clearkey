@@ -77,6 +77,30 @@ def test_files_soft404_html_not_flagged(make_client):
     assert not any(f.rule == "EXPOSED_FILE" for f in findings)
 
 
+# --- files : zone grise « max » — gating + clé PEM ---------------------------
+def test_aggressive_discovery_gated(make_client):
+    def route(url, method):
+        return None
+
+    c_off = make_client(route)
+    files.collect(_ctx(c_off, mutations=False))
+    c_on = make_client(route)
+    files.collect(_ctx(c_on, mutations=False, aggressive_discovery=True))
+    assert not any("/id_rsa" in u for (u, _m) in c_off.calls)         # OFF : pas sondé
+    assert any(u.endswith("/.ssh/id_rsa") for (u, _m) in c_on.calls)   # ON : sondé
+    assert len(c_on.calls) > len(c_off.calls) + 40                     # bien plus de chemins
+
+
+def test_aggressive_pem_key_flagged(make_client):
+    pem = b"-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n"
+
+    def route(url, method):
+        return FakeResp(body=pem, ctype="text/plain") if url.endswith("/id_rsa") else None
+
+    _, findings, _ = files.collect(_ctx(make_client(route), mutations=False, aggressive_discovery=True))
+    assert any(f.rule == "EXPOSED_FILE" and f.source.endswith("/id_rsa") for f in findings)
+
+
 # --- files : nouveaux chemins haute-signal (compte de service GCP, .pgpass) --
 def test_files_flags_gcp_service_account(make_client):
     sa = (b'{"type":"service_account","client_email":"x@y.iam.gserviceaccount.com",'

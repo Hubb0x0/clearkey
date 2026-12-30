@@ -151,6 +151,73 @@ _MARKERS = _sig("<?php", "password", "passwd", "secret", "api_key", "apikey",
                 "db_", "smtp", "mail", "define(", "env(", "connectionstring",
                 "datasource", "token", "aws", "=")
 
+# --- Zone grise « max » : découverte GET étendue (lecture seule) --------------
+# Activée seulement avec --deep-paths/--thorough. Toujours une SIGNATURE de contenu
+# (le garde-fou soft-404 écarte déjà le HTML), donc beaucoup de requêtes mais peu
+# de faux positifs. Aucune de ces entrées ne double un chemin de PATHS.
+_PEM = _sig("private key")                       # clé SSH/TLS (PEM) — jamais du HTML
+_LOG = _sig("exception", "stack trace", "traceback", "] production.", "] local.",
+            "fatal error", "uncaught", "deprecated", "pdoexception", "mysqli")
+_SQL = _sig("insert into", "create table", "values (", "drop table", "-- dump", "password")
+_GITCRED = lambda b, c: b"://" in b and b"@" in b and "html" not in c.lower()
+
+AGGRESSIVE_PATHS = {
+    # clés privées SSH / TLS
+    "/.ssh/id_rsa": ("CRITICAL", _PEM), "/.ssh/id_dsa": ("CRITICAL", _PEM),
+    "/.ssh/id_ecdsa": ("CRITICAL", _PEM), "/.ssh/id_ed25519": ("CRITICAL", _PEM),
+    "/id_rsa": ("CRITICAL", _PEM), "/id_ed25519": ("CRITICAL", _PEM),
+    "/server.key": ("CRITICAL", _PEM), "/privkey.pem": ("CRITICAL", _PEM),
+    "/private.key": ("CRITICAL", _PEM), "/key.pem": ("CRITICAL", _PEM),
+    "/.ssh/authorized_keys": ("MEDIUM", _sig("ssh-rsa", "ssh-ed25519")),
+    # historiques shell (mots de passe tapés en clair)
+    "/.bash_history": ("HIGH", _sig("mysql", "psql", "curl", "export", "ssh", "password")),
+    "/.zsh_history": ("HIGH", _sig("mysql", "psql", "curl", "export", "password")),
+    "/.mysql_history": ("HIGH", _sig("select", "grant", "identified by", "create")),
+    "/.psql_history": ("HIGH", _sig("select", "create", "password", "connect")),
+    "/.rediscli_history": ("MEDIUM", _sig("auth ", "config set")),
+    # identifiants de dépôts / gestionnaires de paquets
+    "/.git-credentials": ("CRITICAL", _GITCRED),
+    "/auth.json": ("HIGH", _sig("http-basic", "oauth", "github-oauth", "gitlab-token", "bearer")),
+    "/.composer/auth.json": ("HIGH", _sig("http-basic", "oauth", "bearer", "token")),
+    "/.pypirc": ("HIGH", _sig("[pypi]", "username", "password", "__token__")),
+    "/.gem/credentials": ("HIGH", _sig("rubygems_api_key", ":")),
+    "/.bundle/config": ("MEDIUM", _sig("bundle_", "https://", "token")),
+    "/.terraformrc": ("HIGH", _sig("credentials", "token")),
+    # configs de frameworks (nouvelles, hors PATHS)
+    "/app/etc/env.php": ("CRITICAL", _sig("<?php", "crypt", "key", "db", "password")),
+    "/app/etc/local.xml": ("CRITICAL", _sig("<config", "password", "username", "dbname")),
+    "/sites/default/settings.local.php": ("CRITICAL", _sig("<?php", "database", "password")),
+    "/typo3conf/LocalConfiguration.php": ("CRITICAL", _sig("<?php", "password", "encryptionkey")),
+    "/includes/config.php": ("HIGH", PHP), "/inc/config.php": ("HIGH", PHP),
+    "/application/config/database.php": ("CRITICAL", _sig("<?php", "password", "hostname", "database")),
+    "/protected/config/main.php": ("HIGH", _sig("<?php", "password", "connectionstring", "db")),
+    "/config/initializers/secret_token.rb": ("CRITICAL", _sig("secret_token", "secret_key_base")),
+    "/config/database.php": ("HIGH", _sig("<?php", "password", "'host'", "'database'", "mysql")),
+    "/local.settings.json": ("HIGH", _sig("values", "connectionstrings", "appsetting")),
+    "/configuration.php": ("HIGH", _sig("<?php", "public $password", "public $user", "secret")),
+    "/bitrix/.settings.php": ("HIGH", _sig("<?php", "password", "'connections'")),
+    # journaux
+    "/debug.log": ("HIGH", _LOG), "/error.log": ("HIGH", _LOG), "/error_log": ("HIGH", _LOG),
+    "/logs/error.log": ("HIGH", _LOG), "/logs/app.log": ("HIGH", _LOG),
+    "/storage/logs/laravel.log": ("HIGH", _LOG), "/log/production.log": ("HIGH", _LOG),
+    "/npm-debug.log": ("MEDIUM", _sig("npm", "error", "node_modules")),
+    "/yarn-error.log": ("MEDIUM", _sig("yarn", "error")),
+    # dumps SQL texte (hors archives binaires, gérées ailleurs)
+    "/install.sql": ("HIGH", _SQL), "/mysql.sql": ("HIGH", _SQL),
+    "/latest.sql": ("CRITICAL", _SQL), "/db_backup.sql": ("CRITICAL", _SQL),
+    # CI/CD (nouvelles)
+    "/cloudbuild.yaml": ("MEDIUM", _sig("steps", "secretenv", "_")),
+    "/azure-pipelines.yml": ("MEDIUM", _sig("trigger", "pool", "steps", "secret")),
+    "/bitbucket-pipelines.yml": ("MEDIUM", _sig("pipelines", "script", "secure")),
+    "/.drone.yml": ("MEDIUM", _sig("kind:", "steps", "from_secret")),
+    # IDE / éditeurs
+    "/.idea/dataSources.xml": ("HIGH", _sig("<data-source", "jdbc", "user")),
+    "/.idea/dataSources.local.xml": ("CRITICAL", _sig("password", "credentials", "<data-source")),
+    "/.idea/workspace.xml": ("LOW", _sig("<project", "component")),
+    "/nbproject/project.properties": ("MEDIUM", _sig("password", "host", "user")),
+    "/.vscode/launch.json": ("MEDIUM", _sig("configurations", "env", "password", "token")),
+}
+
 
 def mutation_paths() -> list[str]:
     return [b + s for b in MUTATION_BASES for s in MUTATION_SUFFIXES if (b + s) not in PATHS]
@@ -161,6 +228,8 @@ def collect(ctx: Ctx):
     probes = list(PATHS.items())
     if ctx.mutations:
         probes += [(p, ("HIGH", None)) for p in mutation_paths()]
+    if getattr(ctx, "aggressive_discovery", False):   # --deep-paths / --thorough
+        probes += [(p, v) for p, v in AGGRESSIVE_PATHS.items() if p not in PATHS]
     for path, (sev, sig) in probes:
         try:
             r = ctx.client.fetch(ctx.root + path, follow=False)

@@ -330,6 +330,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--thorough", action="store_true",
                    help="avec --pages : raccourci pour --follow-assets + --probe-host "
                         "(couverture maximale ; un peu plus lent)")
+    p.add_argument("--deep-paths", action="store_true",
+                   help="découverte GET étendue (lecture seule) : grandes listes de chemins "
+                        "sensibles, endpoints de dump et sauvegardes — implicite avec --thorough")
     p.add_argument("--expand-subdomains", action="store_true",
                    help="découvrir les sous-domaines via Certificate Transparency (crt.sh) "
                         "et les ajouter aux cibles — VOS domaines uniquement")
@@ -436,9 +439,10 @@ def main(argv=None) -> int:
         # Couverture accrue en mode --pages (sans effet ailleurs : le scan profond
         # fait déjà tout ça). --thorough = les deux.
         if args.thorough:
-            args.follow_assets = args.probe_host = True
+            args.follow_assets = args.probe_host = args.deep_paths = True
         opts.follow_assets = args.follow_assets
         opts.probe_host = args.probe_host
+        opts.aggressive_discovery = args.deep_paths
 
         if args.pages:
             mode = "liste de pages (async)" if args.use_async else "liste de pages"

@@ -37,6 +37,7 @@ class Options:
     # Mode --pages uniquement : rapatrier la puissance du scan profond, 1×/hôte.
     follow_assets: bool = False   # JS même-domaine + source maps + SW/manifest
     probe_host: bool = False      # chemins sensibles + endpoints (actuator/phpinfo…) + exposition
+    aggressive_discovery: bool = False  # max zone grise : surface de découverte GET étendue (lecture seule)
 
     @classmethod
     def fast(cls, **kw):
@@ -80,7 +81,8 @@ def scan_url(base_url: str, client, opts: Options,
               mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets,
               bucket_aggressive=opts.bucket_aggressive,
               bucket_max_requests=opts.bucket_max_requests,
-              bucket_max_objects=opts.bucket_max_objects)
+              bucket_max_objects=opts.bucket_max_objects,
+              aggressive_discovery=opts.aggressive_discovery)
     total = 0
     for src in SOURCES:
         name = src.__name__.rsplit(".", 1)[-1]

@@ -21,6 +21,33 @@ ARCHIVES = ["/backup.zip", "/backup.tar.gz", "/backup.sql", "/backup.tgz",
 GIT_FILES = ["/.git/config", "/.git/HEAD", "/.git/logs/HEAD",
              "/.git/COMMIT_EDITMSG", "/.git/description", "/.git/packed-refs"]
 
+# --- Zone grise « max » (lecture seule, --deep-paths/--thorough) --------------
+AGGR_LISTING_DIRS = ["/logs/", "/log/", "/db/", "/database/", "/sql/", "/dump/",
+                     "/export/", "/data/", "/storage/", "/cache/", "/tmp/", "/temp/",
+                     "/.svn/", "/.hg/", "/vendor/", "/node_modules/", "/app/",
+                     "/includes/", "/inc/", "/wp-content/uploads/", "/sites/default/files/"]
+AGGR_ARCHIVES = ["/backup.rar", "/backup.7z", "/backup.tar", "/www.tar.gz", "/wwwroot.zip",
+                 "/app.zip", "/source.zip", "/src.zip", "/release.zip", "/export.sql",
+                 "/full_backup.sql", "/all-databases.sql", "/dump.tar.gz", "/files.zip",
+                 "/media.zip", "/uploads.zip", "/htdocs.zip", "/clone.zip"]
+AGGR_GIT_FILES = ["/.git/index", "/.git/ORIG_HEAD", "/.git/FETCH_HEAD",
+                  "/.git/refs/heads/master", "/.git/refs/heads/main",
+                  "/.git/logs/refs/heads/master", "/.git/logs/refs/heads/main",
+                  "/.svn/wc.db", "/.svn/entries", "/.hg/hgrc", "/.hg/requires",
+                  "/.bzr/branch/branch.conf"]
+
+
+def _host_archives(host: str) -> list[str]:
+    """Sauvegardes nommées d'après l'hôte : example.com.zip, example.sql… (borné)."""
+    names, parts = {host}, host.split(".")
+    if host.startswith("www."):
+        names.add(host[4:])
+    if len(parts) >= 2:
+        names.add(parts[-2])      # 'example'
+    names.add(parts[0])           # premier label
+    return [f"/{n}{ext}" for n in names
+            for ext in (".zip", ".tar.gz", ".sql", ".tar", ".7z")]
+
 # Endpoints PUBLICS (GET, aucune authentification, aucune action déclenchée) connus
 # pour divulguer des secrets en clair — adossés à des CVE. On ne récupère que la
 # réponse et on la fait passer dans les détecteurs, exactement comme phpinfo ou un
@@ -46,9 +73,13 @@ _TEXT_ARCHIVE = re.compile(r"\.sql$", re.I)
 def collect(ctx: Ctx):
     blobs, findings, errors = [], [], []
     c, host = ctx.client, host_of(ctx.root)
+    aggr = getattr(ctx, "aggressive_discovery", False)
+    listing_dirs = LISTING_DIRS + AGGR_LISTING_DIRS if aggr else LISTING_DIRS
+    archives = ARCHIVES + AGGR_ARCHIVES + _host_archives(host) if aggr else ARCHIVES
+    git_files = GIT_FILES + AGGR_GIT_FILES if aggr else GIT_FILES
 
     # 1. Listings de répertoire ouverts.
-    for d in LISTING_DIRS:
+    for d in listing_dirs:
         try:
             r = c.fetch(ctx.root + d, follow=False)
         except FetchError:
@@ -70,7 +101,7 @@ def collect(ctx: Ctx):
                 blobs.append(Blob(target, fr.body.decode("utf-8", "replace"), True))
 
     # 2. Archives de sauvegarde.
-    for path in ARCHIVES:
+    for path in archives:
         try:
             r = c.fetch(ctx.root + path, follow=False)
         except FetchError:
@@ -91,7 +122,7 @@ def collect(ctx: Ctx):
     if probe is not None and probe.status == 200 and b"[core]" in probe.body.lower():
         findings.append(Finding("GIT_EXPOSED", "HIGH", "high", "exposure",
                                 "Dépôt .git accessible publiquement", ctx.root + "/.git/"))
-        for path in GIT_FILES:
+        for path in git_files:
             try:
                 r = c.fetch(ctx.root + path, follow=False)
             except FetchError:

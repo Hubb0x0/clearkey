@@ -26,6 +26,26 @@ SECRET_HEADERS = ["X-Api-Key", "X-API-Key", "Apikey", "X-Auth-Token", "X-Access-
                   "X-Amz-Security-Token", "X-Secret", "X-Token", "Authorization"]
 _INTROSPECTION = b'{"query":"{__schema{queryType{name}}}"}'
 
+# --- Zone grise « max » (lecture seule, --deep-paths/--thorough) --------------
+AGGR_ACTUATOR = ["/manage/env", "/management/env", "/admin/env", "/actuator/env/",
+                 "/management/configprops", "/manage/configprops", "/env.json"]
+AGGR_JSON_ENDPOINTS = ["/api/v1/env", "/api/debug", "/api/internal/config",
+                       "/api/admin/config", "/api/config.json", "/app-config.json",
+                       "/runtime-config.json", "/assets/config.json"]
+# Debug/info à MARQUEURS forts (GET pur). On ne signale QUE si un marqueur unique
+# est présent → quasi aucun faux positif. (chemin, marqueurs, gravité)
+AGGR_DEBUG = [
+    ("/elmah.axd", (b"Error Log for", b"elmah"), "HIGH"),
+    ("/trace.axd", (b"Application Trace", b"Request Details"), "HIGH"),
+    ("/debug/vars", (b"cmdline", b"memstats"), "MEDIUM"),
+    ("/metrics", (b"# HELP ", b"# TYPE "), "LOW"),
+    ("/telescope/requests", (b"Telescope", b"laravel"), "HIGH"),
+    ("/_ignition/health-check", (b"can_execute_commands", b"ignition"), "HIGH"),
+    ("/horizon/api/stats", (b"throughput", b"queues"), "MEDIUM"),
+    ("/rails/info/properties", (b"Ruby version", b"Rails version"), "MEDIUM"),
+    ("/_profiler/phpinfo", (b"phpinfo()", b"PHP Version"), "HIGH"),
+]
+
 
 def _walk(obj, prefix=""):
     if isinstance(obj, dict):
@@ -43,9 +63,12 @@ def _walk(obj, prefix=""):
 def collect(ctx: Ctx):
     blobs, findings, errors = [], [], []
     c = ctx.client
+    aggr = getattr(ctx, "aggressive_discovery", False)
+    actuator = ACTUATOR + AGGR_ACTUATOR if aggr else ACTUATOR
+    json_endpoints = JSON_ENDPOINTS + AGGR_JSON_ENDPOINTS if aggr else JSON_ENDPOINTS
 
     # 1. Spring actuator → JSON aplati en clé=valeur, bare=True.
-    for path in ACTUATOR:
+    for path in actuator:
         try:
             r = c.fetch(ctx.root + path, follow=False)
         except FetchError:
@@ -81,8 +104,24 @@ def collect(ctx: Ctx):
                 findings.append(Finding("DEBUG_PAGE", "MEDIUM", "high", "exposure",
                                         f"Page de debug/info accessible : {path}", ctx.root + path))
 
+    # 2b. Debug/info supplémentaires à marqueurs forts (zone grise, GET pur).
+    if aggr:
+        for path, markers, sev in AGGR_DEBUG:
+            try:
+                r = c.fetch(ctx.root + path, follow=False)
+            except FetchError:
+                continue
+            if r.status != 200 or not r.body:
+                continue
+            low = r.body[:40000].lower()
+            if not any(m.lower() in low for m in markers):
+                continue                      # pas le marqueur attendu : on écarte
+            blobs.append(Blob(ctx.root + path, r.body.decode("utf-8", "replace"), False))
+            findings.append(Finding("DEBUG_PAGE", sev, "high", "exposure",
+                                    f"Endpoint de debug/info accessible : {path}", ctx.root + path))
+
     # 3. endpoints JSON de config.
-    for path in JSON_ENDPOINTS:
+    for path in json_endpoints:
         try:
             r = c.fetch(ctx.root + path, follow=False)
         except FetchError:
