@@ -66,6 +66,29 @@ def test_files_mutations_gated(make_client):
     assert any(u.endswith("/config.php.swp") for u in seen)
 
 
+# --- files : nouveaux chemins haute-signal (compte de service GCP, .pgpass) --
+def test_files_flags_gcp_service_account(make_client):
+    sa = (b'{"type":"service_account","client_email":"x@y.iam.gserviceaccount.com",'
+          b'"private_key":"-----BEGIN PRIVATE KEY-----\\nAAAA\\n-----END PRIVATE KEY-----"}')
+
+    def route(url, method):
+        return FakeResp(body=sa, ctype="application/json") if url.endswith("/credentials.json") else None
+
+    blobs, findings, e = files.collect(_ctx(make_client(route), mutations=False))
+    assert any(f.rule == "EXPOSED_FILE" and f.source.endswith("/credentials.json") for f in findings)
+    assert any("private_key" in b.text for b in blobs)
+
+
+def test_files_flags_pgpass(make_client):
+    body = b"db.example.com:5432:appdb:appuser:S3cr3tPg!\n*:*:*:root:rootpw\n"
+
+    def route(url, method):
+        return FakeResp(body=body, ctype="text/plain") if url.endswith("/.pgpass") else None
+
+    _, findings, _ = files.collect(_ctx(make_client(route), mutations=False))
+    assert any(f.source.endswith("/.pgpass") for f in findings)
+
+
 # --- endpoints : actuator aplati, valeurs masquées écartées ------------------
 def test_actuator_flattened(make_client):
     env = {"propertySources": [{"properties": {

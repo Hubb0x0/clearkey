@@ -25,6 +25,13 @@ def _not_html(body, ctype):
     return "html" not in ctype.lower() and bool(body.strip())
 
 
+def _pgpass(body, ctype):
+    """.pgpass : lignes host:port:db:user:password (>= 4 deux-points)."""
+    if "html" in ctype.lower():
+        return False
+    return any(ln.count(b":") >= 4 for ln in body.splitlines()[:50])
+
+
 ENV = _sig("=")
 PHP = _sig("<?php", "password", "db_pass", "define(")
 
@@ -100,6 +107,36 @@ PATHS = {
     "/config.js": ("MEDIUM", _sig("password", "smtp", "secret", "api", "key")),
     "/assets/config.js": ("MEDIUM", _sig("password", "smtp", "secret", "api", "key")),
     "/env.js": ("MEDIUM", _sig("password", "smtp", "secret", "api", "key")),
+    # comptes de service cloud (clés privées en clair)
+    "/credentials.json": ("CRITICAL", _sig("private_key", "service_account", "client_email")),
+    "/service-account.json": ("CRITICAL", _sig("private_key", "service_account")),
+    "/gcp-key.json": ("CRITICAL", _sig("private_key", "service_account")),
+    "/firebase-adminsdk.json": ("CRITICAL", _sig("private_key", "service_account")),
+    # identifiants de base de données
+    "/config/database.yml": ("HIGH", _sig("adapter", "password", "username")),
+    "/database.yml": ("HIGH", _sig("adapter", "password", "username")),
+    "/.pgpass": ("CRITICAL", _pgpass),
+    "/.my.cnf": ("HIGH", _sig("[client]", "password")),
+    # identifiants cloud / outils
+    "/.aws/config": ("MEDIUM", _sig("[profile", "region", "role_arn")),
+    "/.s3cfg": ("CRITICAL", _sig("access_key", "secret_key")),
+    "/.boto": ("HIGH", _sig("aws_access_key_id", "gs_secret_access_key")),
+    "/.docker/config.json": ("HIGH", _sig("\"auths\"", "auth")),
+    "/.dockercfg": ("HIGH", _sig("auth", "https://")),
+    "/wrangler.toml": ("MEDIUM", _sig("account_id", "[vars]")),
+    # Symfony / Drupal
+    "/config/parameters.yml": ("HIGH", _sig("parameters:", "password", "secret", "mailer")),
+    "/app/config/parameters.yml": ("HIGH", _sig("parameters:", "password", "secret")),
+    "/sites/default/settings.php": ("CRITICAL", _sig("<?php", "database", "password")),
+    # dotenv : variantes supplémentaires
+    "/.env.live": ("CRITICAL", ENV), "/.env.test": ("CRITICAL", ENV),
+    "/.env.docker": ("CRITICAL", ENV), "/.env.vault": ("MEDIUM", ENV),
+    # divers haute-signal
+    "/secrets.json": ("HIGH", _sig("password", "secret", "key", "token", "smtp")),
+    "/secrets.yaml": ("HIGH", _sig("password", "secret", "smtp", "token")),
+    "/sendgrid.env": ("CRITICAL", ENV),
+    "/mail.ini": ("HIGH", _sig("password", "smtp", "host")),
+    "/phpunit.xml": ("MEDIUM", _sig("database_url", "password", "env name")),
 }
 
 # Bases à décliner en sauvegardes/temporaires (item 8).
