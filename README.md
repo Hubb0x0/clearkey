@@ -45,6 +45,8 @@ dossier horodaté :
 - **Windows** : double-clique **`scan.bat`** → il **demande le fichier `.txt`**
   contenant les URL (une par ligne ; défaut `urls.txt`), ou
   `scan.bat https://exemple.com` pour passer les URL en argument.
+- **Mode offensif** (tes actifs) : **`scan-aggressive.bat`** — attaques actives
+  Nuclei + WPScan (voir « Mode offensif » plus bas).
 - **Autres systèmes** : lance directement `python -m clearkey …` (voir ci-dessous).
 
 Copie `urls.exemple.txt` en `urls.txt`, mets-y tes URL (une par ligne), puis
@@ -91,6 +93,9 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--trufflehog-args` | arguments natifs supplémentaires (pass-through intégral) |
 | `--trufflehog-timeout` | temps mur max du processus trufflehog (défaut 600 s) |
 | `--trufflehog-only-verified` | ne garder que les secrets **vérifiés vivants** (anti-faux-positifs) |
+| `--aggressive` | **mode offensif** (vos actifs uniquement) : Nuclei DAST/intrusive + WPScan agressif |
+| `--wpscan-passwords CHEMIN` | wordlist WPScan → active le **brute force** (avec `--aggressive`) |
+| `--wpscan-usernames COMPTES` | comptes à forcer par WPScan (défaut `admin`) |
 | `--no-cleartext-file` | ne pas écrire `secrets-en-clair.txt` dans `--out-dir` |
 
 ### Grandes listes d'URL (dizaines de milliers)
@@ -192,6 +197,33 @@ détection de secrets sur **le contenu que clearkey a récupéré** (findings
 > fournisseurs pour tester les clés trouvées. Ne les utilisez que sur des actifs
 > que vous possédez. clearkey ne recopie **jamais** les valeurs capturées
 > (Nuclei `extracted-results`, TruffleHog `Raw`) dans ses findings.
+
+### Mode offensif (`--aggressive`) — vos actifs uniquement
+
+Un seul interrupteur pousse Nuclei et WPScan à fond. clearkey reste **lecture
+seule par défaut** : ces attaques actives ne tournent **que** si vous passez
+`--aggressive` (jamais automatiquement).
+
+- **Nuclei** reçoit `-dast -fuzzing-mode multiple -fuzzing-type replace -tags
+  intrusive,default-login` → fuzzing/DAST (SQLi/XSS/SSTI via les templates DAST),
+  sondes intrusives, essais d'identifiants. L'OOB (Interactsh) est déjà actif par
+  défaut dans Nuclei ; pour un serveur self-hosted, `--nuclei-args "-iserver … -itoken …"`.
+- **WPScan** reçoit `--enumerate vp,vt,tt,cb,dbe,u,m --plugins-detection
+  aggressive`. Le **brute force** de connexion ne s'ajoute (`--password-attack
+  wp-login`) **que** si vous fournissez une wordlist via `--wpscan-passwords`
+  (comptes via `--wpscan-usernames`, défaut `admin`).
+
+Le préréglage est injecté **avant** vos `--nuclei-args`/`--wpscan-args`, qui
+peuvent donc l'affiner ou le surcharger. DAST et brute force sont lents → pensez
+à relever `--nuclei-timeout`/`--wpscan-timeout`.
+
+**Wordlists en Docker** : si `wpscan` tourne via le wrapper Docker, le conteneur
+ne voit pas vos fichiers Windows. Le wrapper monte `%USERPROFILE%\wordlists` en
+`/wordlists` (lecture seule) ; passez donc `--wpscan-passwords
+/wordlists/passwords.txt`. Déposez vos listes dans ce dossier.
+
+Lanceur clic : **`scan-aggressive.bat`** (demande la wordlist, met `--aggressive`
+et les timeouts élevés). Pour un scan normal, `scan.bat`.
 
 ### Secrets en clair → `secrets-en-clair.txt`
 
