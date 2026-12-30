@@ -33,6 +33,7 @@ echo Annule. & pause & exit /b 1
 rem --- Rappel (non bloquant) : outils externes facultatifs -------------------
 where nuclei >nul 2>&1 || echo Note : 'nuclei' introuvable dans le PATH - installez-le pour l'activer ^(facultatif^).
 where wpscan >nul 2>&1 || echo Note : 'wpscan' introuvable dans le PATH - installez-le pour l'activer ^(facultatif^).
+where trufflehog >nul 2>&1 || echo Note : 'trufflehog' introuvable dans le PATH - installez-le pour l'activer ^(facultatif^).
 
 rem --- Preferer le FLUX FILTRE clearkey s'il existe a cote du fichier choisi --
 rem Le generateur d'URL ecrit deux fichiers : urls.txt (TOUT le brut) et

@@ -86,6 +86,11 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--nuclei-timeout` / `--wpscan-timeout` | temps mur max du processus (défaut 300 s / 600 s) |
 | `--integration-workers N` | processus Nuclei/WPScan simultanés max (défaut 4) |
 | `--wpscan-api-token JETON` | jeton WPVulnDB (sinon `$WPSCAN_API_TOKEN`) |
+| `--no-trufflehog` | ne pas lancer TruffleHog sur le contenu récupéré |
+| `--trufflehog-bin` | chemin du binaire trufflehog (sinon cherché dans le PATH) |
+| `--trufflehog-args` | arguments natifs supplémentaires (pass-through intégral) |
+| `--trufflehog-timeout` | temps mur max du processus trufflehog (défaut 600 s) |
+| `--trufflehog-only-verified` | ne garder que les secrets **vérifiés vivants** (anti-faux-positifs) |
 | `--no-cleartext-file` | ne pas écrire `secrets-en-clair.txt` dans `--out-dir` |
 
 ### Grandes listes d'URL (dizaines de milliers)
@@ -143,33 +148,50 @@ Les URL de domaines différents sont traitées **en parallèle** par un pool de
 threads (`--workers`, défaut 4) — pas d'`asyncio`, le projet reste 100 % stdlib.
 Ajoutez `--quiet` pour ne garder que le rapport.
 
-## Outils externes : Nuclei & WPScan
+## Outils externes : Nuclei, WPScan & TruffleHog
 
 En plus de ses collecteurs natifs, clearkey lance **[Nuclei](https://github.com/projectdiscovery/nuclei)**
 et **[WPScan](https://github.com/wpscanteam/wpscan)** **pendant** la recherche de
 secrets (en parallèle, même scan), et replie leurs résultats dans le rapport
 unifié comme findings de catégorie `vuln` (`NUCLEI:<template>`, `WPSCAN:VULN`…).
+**[TruffleHog](https://github.com/trufflesecurity/trufflehog)** complète la
+détection de secrets sur **le contenu que clearkey a récupéré** (findings
+`TRUFFLEHOG:<détecteur>`, catégorie `secret`) : ~800 détecteurs, vérification
+« valide/mort » et décodage base64/hex intégré.
 
 - **Installation = prérequis** (pas des paquets pip — clearkey reste zéro-dépendance) :
   - Nuclei : binaire Go — `go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest`
     (ou une release). Pensez à `nuclei -update-templates`.
   - WPScan : gem Ruby — `gem install wpscan`.
+  - TruffleHog : binaire Go — release depuis
+    [trufflesecurity/trufflehog](https://github.com/trufflesecurity/trufflehog/releases),
+    ou `brew install trufflehog`.
 - **Auto-activation** : si le binaire est présent dans le `PATH` (ou donné via
-  `--nuclei-bin`/`--wpscan-bin`), l'outil tourne automatiquement. Absent → il est
-  simplement ignoré (un avertissement sur `stderr`), le reste du scan continue.
-- **Désactivation** : `--no-nuclei` / `--no-wpscan`.
-- **Pass-through intégral** : `--nuclei-args "…"` / `--wpscan-args "…"` passent
-  n'importe quels arguments natifs (y compris l'énumération/brute-force WPScan
-  `--passwords`, `-e u`, etc.). Rien n'est filtré — **vos actifs uniquement**.
+  `--nuclei-bin`/`--wpscan-bin`/`--trufflehog-bin`), l'outil tourne
+  automatiquement. Absent → il est simplement ignoré (un avertissement sur
+  `stderr`), le reste du scan continue.
+- **Désactivation** : `--no-nuclei` / `--no-wpscan` / `--no-trufflehog`.
+- **Pass-through intégral** : `--nuclei-args "…"` / `--wpscan-args "…"` /
+  `--trufflehog-args "…"` passent n'importe quels arguments natifs (y compris
+  l'énumération/brute-force WPScan `--passwords`, `-e u`, etc.). Rien n'est
+  filtré — **vos actifs uniquement**.
 - **Jeton WPScan** : `--wpscan-api-token` ou `$WPSCAN_API_TOKEN` (base WPVulnDB).
-- **Concurrence** : au plus `--integration-workers` (défaut 4) processus à la fois,
-  sur l'ensemble des hôtes ; temps mur borné par `--nuclei-timeout`/`--wpscan-timeout`.
+- **TruffleHog — fonctionnement** : clearkey dépose le contenu récupéré
+  (HTML/JS/config, dédupliqué) dans un **dossier temporaire sécurisé**, borné et
+  **supprimé en fin de scan**, puis lance `trufflehog filesystem` dessus une fois
+  la collecte terminée. `--trufflehog-only-verified` ne garde que les secrets
+  **confirmés vivants** (anti-faux-positifs) ; sinon tout remonte, les vérifiés
+  marqués CRITICAL. Temps mur borné par `--trufflehog-timeout` (défaut 600 s).
+- **Concurrence** : au plus `--integration-workers` (défaut 4) processus
+  Nuclei/WPScan à la fois, sur l'ensemble des hôtes ; temps mur borné par
+  `--nuclei-timeout`/`--wpscan-timeout`.
 
 > ⚠️ **Tests actifs.** Contrairement au cœur de clearkey (GET/HEAD, lecture
-> seule), Nuclei et WPScan effectuent des **requêtes actives** contre la cible.
-> Ne les utilisez que sur des actifs que vous possédez. clearkey ne recopie
-> **jamais** les valeurs capturées par Nuclei (`extracted-results`) dans ses
-> findings.
+> seule), Nuclei et WPScan effectuent des **requêtes actives** contre la cible,
+> et la vérification TruffleHog fait des **appels sortants** (lecture seule) aux
+> fournisseurs pour tester les clés trouvées. Ne les utilisez que sur des actifs
+> que vous possédez. clearkey ne recopie **jamais** les valeurs capturées
+> (Nuclei `extracted-results`, TruffleHog `Raw`) dans ses findings.
 
 ### Secrets en clair → `secrets-en-clair.txt`
 
@@ -257,8 +279,11 @@ fournisseur = éditer ce JSON (repli intégré si le fichier manque).
   (table/json/html/sarif/junit). Seuls `secrets-en-clair.txt` (opt-out) et le
   coffre chiffré (`--vault`) contiennent des valeurs.
 - **Exception explicite** : les intégrations `--nuclei`/`--wpscan` sortent de ce
-  cadre lecture seule (requêtes actives) ; auto-activées si installées, bornées et
-  réservées à vos actifs. Voir « Outils externes » ci-dessus.
+  cadre lecture seule (requêtes actives), et la vérification `--trufflehog`
+  fait des appels sortants vers les fournisseurs ; TruffleHog matérialise aussi
+  le contenu récupéré dans un dossier temporaire (borné, supprimé en fin de
+  scan). Tous auto-activés si installés, bornés et réservés à vos actifs. Voir
+  « Outils externes » ci-dessus.
 
 ## Développement
 
