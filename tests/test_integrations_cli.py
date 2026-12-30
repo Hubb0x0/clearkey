@@ -26,3 +26,28 @@ def test_resolve_warns_active_when_nuclei_present(monkeypatch):
     msgs = []
     resolve_binaries(o, emit=msgs.append)
     assert o.nuclei_bin and any("actif" in m.lower() for m in msgs)
+
+
+def test_parser_has_trufflehog_flags():
+    a = build_parser().parse_args(
+        ["ex.com", "--no-trufflehog", "--trufflehog-only-verified",
+         "--trufflehog-timeout", "120"])
+    assert a.no_trufflehog and a.trufflehog_only_verified and a.trufflehog_timeout == 120
+
+
+def test_resolve_trufflehog_absent(monkeypatch):
+    import clearkey.integrations as I
+    monkeypatch.setattr(I.runner, "resolve", lambda n, o: None)
+    o = Options()
+    msgs = []
+    resolve_binaries(o, emit=msgs.append)
+    assert o.trufflehog_bin is None and any("trufflehog" in m.lower() for m in msgs)
+
+
+def test_resolve_trufflehog_present(monkeypatch):
+    import clearkey.integrations as I
+    monkeypatch.setattr(I.runner, "resolve", lambda n, o: "/usr/bin/" + n)
+    o = Options()
+    msgs = []
+    resolve_binaries(o, emit=msgs.append)
+    assert o.trufflehog_bin == "/usr/bin/trufflehog"

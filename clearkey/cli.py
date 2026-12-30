@@ -386,6 +386,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="processus Nuclei/WPScan simultanés max (défaut 4)")
     p.add_argument("--wpscan-api-token", default="", metavar="JETON",
                    help="jeton WPVulnDB (sinon $WPSCAN_API_TOKEN)")
+    p.add_argument("--no-trufflehog", action="store_true", help="ne pas lancer TruffleHog")
+    p.add_argument("--trufflehog-bin", metavar="CHEMIN", help="binaire trufflehog (sinon PATH)")
+    p.add_argument("--trufflehog-args", default="", metavar="\"…\"",
+                   help="arguments natifs supplémentaires passés à trufflehog (pass-through)")
+    p.add_argument("--trufflehog-timeout", type=int, default=600,
+                   help="temps mur max du processus trufflehog (s)")
+    p.add_argument("--trufflehog-only-verified", action="store_true",
+                   help="ne garder que les secrets VÉRIFIÉS vivants (anti-faux-positifs)")
     p.add_argument("--no-cleartext-file", action="store_true",
                    help="ne pas écrire secrets-en-clair.txt dans --out-dir")
     p.add_argument("--i-own-these-assets", action="store_true",
@@ -507,6 +515,11 @@ def main(argv=None) -> int:
         opts.wpscan_timeout = args.wpscan_timeout
         opts.integration_workers = args.integration_workers
         opts.wpscan_api_token = args.wpscan_api_token
+        opts.trufflehog = not args.no_trufflehog
+        opts.trufflehog_bin = args.trufflehog_bin
+        opts.trufflehog_args = args.trufflehog_args
+        opts.trufflehog_timeout = args.trufflehog_timeout
+        opts.trufflehog_only_verified = args.trufflehog_only_verified
         from .integrations import resolve_binaries
         resolve_binaries(opts, emit=lambda m: print(m, file=sys.stderr))
 

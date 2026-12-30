@@ -49,6 +49,12 @@ class Options:
     wpscan_timeout: int = 600
     integration_workers: int = 4  # processus Nuclei/WPScan simultanés max
     wpscan_api_token: str = ""    # jeton WPVulnDB (ou $WPSCAN_API_TOKEN)
+    # TruffleHog : scanne le contenu récupéré (ContentSink), pas une URL.
+    trufflehog: bool = True       # False = --no-trufflehog
+    trufflehog_bin: str | None = None
+    trufflehog_args: str = ""
+    trufflehog_timeout: int = 600
+    trufflehog_only_verified: bool = False   # --trufflehog-only-verified
 
     @classmethod
     def fast(cls, **kw):

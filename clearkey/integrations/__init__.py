@@ -1,9 +1,10 @@
-"""Intégrations d'outils externes (Nuclei, WPScan).
+"""Intégrations d'outils externes (Nuclei, WPScan, TruffleHog).
 
 Clôture explicite hors du cœur 100 % stdlib : ces modules lancent des binaires
 externes en sous-processus (lecture du résultat JSON), et ne tournent que si les
-binaires sont présents. Chaque intégrateur expose `run(root, opts) -> (findings,
-errors)` et ne lève jamais.
+binaires sont présents. Nuclei/WPScan exposent `run(root, opts) -> (findings,
+errors)` ; TruffleHog scanne le contenu récupéré via un ContentSink et expose
+`run(sink, opts) -> (findings, errors)`. Aucun ne lève jamais.
 """
 from __future__ import annotations
 
@@ -37,3 +38,13 @@ def resolve_binaries(opts, emit=print) -> None:
                  "--wpscan-bin ; passe WPScan ignorée.")
     else:
         opts.wpscan_bin = None
+    if getattr(opts, "trufflehog", True):
+        opts.trufflehog_bin = runner.resolve("trufflehog", getattr(opts, "trufflehog_bin", None))
+        if opts.trufflehog_bin:
+            emit("clearkey : TruffleHog activé — vérifie les secrets trouvés "
+                 "(appels sortants en lecture seule). Vos actifs uniquement.")
+        else:
+            emit("clearkey : TruffleHog introuvable sur le PATH — installez-le ou passez "
+                 "--trufflehog-bin ; passe TruffleHog ignorée.")
+    else:
+        opts.trufflehog_bin = None
