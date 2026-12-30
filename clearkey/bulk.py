@@ -81,8 +81,9 @@ def _bare_for(url: str, ctype: str) -> bool:
     return False
 
 
-def _scan_page(client: Http, url: str, reveal):
-    """Récupère UNE page et la détecte (aucun crawl). (findings, errors)."""
+def _scan_page(client: Http, url: str, reveal, sink=None):
+    """Récupère UNE page et la détecte (aucun crawl). (findings, errors).
+    Si `sink` est fourni, le corps récupéré y est déposé pour TruffleHog."""
     try:
         r = client.fetch(url, follow=True)
     except FetchError as e:
@@ -90,6 +91,8 @@ def _scan_page(client: Http, url: str, reveal):
     if not r.body:
         return [], []
     blob = Blob(url, r.body.decode("utf-8", "replace"), _bare_for(url, r.ctype))
+    if sink is not None:
+        sink.add(url, blob.text)
     return detect.scan_blob(blob, reveal), []
 
 
@@ -126,19 +129,19 @@ class _Throttle:
         self.delay = 0.0
 
 
-def _scan_page_resilient(client, url, reveal, thr, progress=None, host=""):
+def _scan_page_resilient(client, url, reveal, thr, progress=None, host="", sink=None):
     """_scan_page + backoff adaptatif par hôte : si l'hôte COUPE la connexion
     (WAF/anti-flood), on attend puis on retente la même URL, et on ralentit cet
     hôte pour la suite. Les hôtes qui répondent bien ne sont jamais ralentis."""
     if thr.delay:
         time.sleep(thr.delay)
-    f, e = _scan_page(client, url, reveal)
+    f, e = _scan_page(client, url, reveal, sink)
     if not _looks_reset(e):
         return f, e
     _emit(progress, "throttle", host=host, url=url)
     for pause in _RESET_BACKOFF:
         time.sleep(pause)
-        f, e = _scan_page(client, url, reveal)
+        f, e = _scan_page(client, url, reveal, sink)
         if not _looks_reset(e):
             thr.delay = max(thr.delay, 0.8)        # reste prudent sur la suite de l'hôte
             return f, e
@@ -146,7 +149,7 @@ def _scan_page_resilient(client, url, reveal, thr, progress=None, host=""):
     return f, e
 
 
-def _host_enrich(cli, first_url, opts, reveal):
+def _host_enrich(cli, first_url, opts, reveal, sink=None):
     """En mode --pages, rapatrie la puissance du scan profond UNE fois par hôte,
     en réutilisant les collecteurs existants (tout en lecture seule) :
 
@@ -193,12 +196,33 @@ def _host_enrich(cli, first_url, opts, reveal):
         fo += list(f)
         for b in blobs:
             fo += detect.scan_blob(b, reveal)
+            if sink is not None:          # alimente TruffleHog avec le contenu enrichi
+                sink.add(b.source, b.text)
         eo += e
     return fo, eo
 
 
 def _enrich_enabled(opts) -> bool:
     return bool(getattr(opts, "follow_assets", False) or getattr(opts, "probe_host", False))
+
+
+def _make_sink(opts):
+    """ContentSink partagé pour tout le run si TruffleHog est actif, sinon None."""
+    from . import scan as _scan
+    if _scan._trufflehog_enabled(opts):
+        from .integrations import trufflehog
+        return trufflehog.ContentSink()
+    return None
+
+
+def _run_trufflehog(sink, opts, findings, errors):
+    """Passe TruffleHog unique sur le contenu récupéré (sink rempli). Ne lève jamais."""
+    if sink is None:
+        return
+    from .integrations import trufflehog
+    tf, te = trufflehog.run(sink, opts)
+    findings += tf
+    errors += te
 
 
 def _integration_sem(opts):
@@ -243,6 +267,7 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
     findings, errors = [], []
     lock = threading.Lock()   # findings partagé entre threads d'hôtes
     integ_sem = _integration_sem(opts)   # None si Nuclei/WPScan inactifs
+    sink = _make_sink(opts)   # None si TruffleHog inactif ; nettoyé en finally
 
     def _flush():
         if not checkpoint:
@@ -260,7 +285,7 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
         e_all, found = [], 0
         _emit(progress, "host_start", host=host, pages=len(pages))
         for k, url in enumerate(pages, 1):
-            f, e = _scan_page_resilient(cli, url, reveal, thr, progress, host)
+            f, e = _scan_page_resilient(cli, url, reveal, thr, progress, host, sink)
             if f:
                 with lock:
                     findings.extend(f)
@@ -272,7 +297,7 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
                 _flush()                      # rapport partiel EN COURS d'hôte
         if _enrich_enabled(opts) and pages:   # 1×/hôte : assets + chemins sensibles
             _emit(progress, "host_extra", host=host)
-            xf, xe = _host_enrich(cli, pages[0], opts, reveal)
+            xf, xe = _host_enrich(cli, pages[0], opts, reveal, sink)
             if xf:
                 with lock:
                     findings.extend(xf)
@@ -290,13 +315,20 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
         _flush()                              # et à l'hôte terminé
         return e_all
 
-    with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
-        jobs = [pool.submit(do_host, h, p) for h, p in groups.items()]
-        for fut in jobs:
-            try:
-                errors += fut.result()
-            except Exception as ex:
-                errors.append(f"hôte : erreur inattendue {type(ex).__name__} : {ex}")
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
+            jobs = [pool.submit(do_host, h, p) for h, p in groups.items()]
+            for fut in jobs:
+                try:
+                    errors += fut.result()
+                except Exception as ex:
+                    errors.append(f"hôte : erreur inattendue {type(ex).__name__} : {ex}")
+        _run_trufflehog(sink, opts, findings, errors)   # passe unique sur le contenu récupéré
+        if sink is not None:
+            _flush()                                     # checkpoint des findings TruffleHog
+    finally:
+        if sink is not None:
+            sink.cleanup()
 
     if opts.check_live and reveal:
         _emit(progress, "validate", count=len(reveal))
@@ -319,6 +351,7 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
     groups = group_by_host(urls)
     findings, errors = [], []
     integ_sem = _integration_sem(opts)   # None si Nuclei/WPScan inactifs
+    sink = _make_sink(opts)   # None si TruffleHog inactif ; nettoyé en finally
 
     async def do_host(host, pages, sem):
         async with sem:                       # plafond global d'hôtes concurrents
@@ -328,7 +361,7 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
             _emit(progress, "host_start", host=host, pages=len(pages))
             for k, url in enumerate(pages, 1):
                 f, e = await asyncio.to_thread(
-                    _scan_page_resilient, cli, url, reveal, thr, progress, host)
+                    _scan_page_resilient, cli, url, reveal, thr, progress, host, sink)
                 findings.extend(f)
                 errors.extend(e)
                 found += len(f)
@@ -343,7 +376,7 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
                         pass
             if _enrich_enabled(opts) and pages:   # 1×/hôte : assets + chemins sensibles
                 _emit(progress, "host_extra", host=host)
-                xf, xe = await asyncio.to_thread(_host_enrich, cli, pages[0], opts, reveal)
+                xf, xe = await asyncio.to_thread(_host_enrich, cli, pages[0], opts, reveal, sink)
                 findings.extend(xf)
                 errors.extend(xe)
                 found += len(xf)
@@ -366,7 +399,17 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
         await asyncio.gather(*(do_host(h, p, sem) for h, p in groups.items()),
                              return_exceptions=True)
 
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+        _run_trufflehog(sink, opts, findings, errors)   # passe unique sur le contenu récupéré
+        if sink is not None and checkpoint:              # checkpoint des findings TruffleHog
+            try:
+                checkpoint(list(findings))
+            except Exception:
+                pass
+    finally:
+        if sink is not None:
+            sink.cleanup()
 
     if opts.check_live and reveal:
         _emit(progress, "validate", count=len(reveal))
