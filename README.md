@@ -43,11 +43,9 @@ Pour lancer un scan sans retaper la commande, et ranger chaque rapport dans un
 dossier horodaté :
 
 - **Windows** : double-clique **`scan.bat`** → il **demande le fichier `.txt`**
-  contenant les URL (une par ligne ; défaut `urls.txt`), ou
-  `scan.bat https://exemple.com` pour passer les URL en argument.
-- **Mode offensif** (tes actifs) : **`scan-aggressive.bat`** — attaques actives
-  Nuclei + WPScan (voir « Mode offensif » plus bas).
-- **Autres systèmes** : lance directement `python -m clearkey …` (voir ci-dessous).
+  contenant les URL (une par ligne ; défaut `urls.txt`).
+- **Git-Bash / Linux / macOS** : `./scan.sh` (demande le fichier `.txt`), ou
+  `./scan.sh https://exemple.com` pour passer les URL en argument.
 
 Copie `urls.exemple.txt` en `urls.txt`, mets-y tes URL (une par ligne), puis
 lance le script : à l'invite, valide simplement `urls.txt` (ou indique un autre
@@ -82,27 +80,6 @@ clearkey <urls> --check-live --i-own-these-assets --out-dir resultats/<horodatag
 | `--by-host` | réduire la liste aux hôtes distincts, scanner chaque **site** une fois (exhaustif) |
 | `--pages` | **mode liste de pages** : fetch exactement chaque URL une fois (sans re-crawl), groupé par hôte et poli |
 | `--async` | avec `--pages` : ordonnancer les fetches via **asyncio** (plafond = `--workers`) |
-| `--no-nuclei` / `--no-wpscan` | ne pas lancer l'outil externe correspondant |
-| `--nuclei-bin` / `--wpscan-bin` | chemin du binaire (sinon cherché dans le PATH) |
-| `--nuclei-args` / `--wpscan-args` | arguments natifs supplémentaires (pass-through intégral) |
-| `--nuclei-timeout` / `--wpscan-timeout` | temps mur max du processus (défaut 300 s / 600 s) |
-| `--integration-workers N` | processus Nuclei/WPScan simultanés max (défaut 4) |
-| `--wpscan-api-token JETON` | jeton WPVulnDB (sinon `$WPSCAN_API_TOKEN`) |
-| `--no-trufflehog` | ne pas lancer TruffleHog sur le contenu récupéré |
-| `--trufflehog-bin` | chemin du binaire trufflehog (sinon cherché dans le PATH) |
-| `--trufflehog-args` | arguments natifs supplémentaires (pass-through intégral) |
-| `--trufflehog-timeout` | temps mur max du processus trufflehog (défaut 600 s) |
-| `--trufflehog-only-verified` | ne garder que les secrets **vérifiés vivants** (anti-faux-positifs) |
-| `--aggressive` | **mode offensif** (vos actifs uniquement) : Nuclei DAST/intrusive + WPScan agressif |
-| `--wpscan-passwords CHEMIN` | wordlist WPScan → active le **brute force** (avec `--aggressive`) |
-| `--wpscan-usernames COMPTES` | comptes à forcer par WPScan (défaut `admin`) |
-| `--user-agent STR` / `--random-user-agent` | User-Agent fixe / aléatoire, **partout** (cœur + Nuclei + WPScan) |
-| `--header "K: V"` (répétable) / `--cookie "…"` | en-têtes / cookie ajoutés partout |
-| `--proxy URL` | proxy explicite, partout |
-| `--insecure` | désactive la vérification TLS (défaut : **activée**) |
-| `--stealth` | mode furtif anti-WAF : détection passive + lenteur |
-| `--throttle MS` | délai mini entre requêtes (ms), partout |
-| `--no-cleartext-file` | ne pas écrire `secrets-en-clair.txt` dans `--out-dir` |
 
 ### Grandes listes d'URL (dizaines de milliers)
 
@@ -118,7 +95,7 @@ clearkey liste.txt --by-host --check-live --i-own-these-assets --out-dir resulta
 clearkey liste.txt --pages --async --check-live --i-own-these-assets --out-dir resultats/run
 ```
 
-`scan.bat` bascule automatiquement en `--pages --async` au-delà de
+`scan.sh` / `scan.bat` basculent automatiquement en `--pages --async` au-delà de
 1000 URL. Le mode page par page reste **séquentiel par hôte** (poli, `--delay`),
 les hôtes en parallèle.
 
@@ -158,108 +135,6 @@ décompte. L'affichage va sur `stderr`, donc il ne pollue pas le JSON/HTML.
 Les URL de domaines différents sont traitées **en parallèle** par un pool de
 threads (`--workers`, défaut 4) — pas d'`asyncio`, le projet reste 100 % stdlib.
 Ajoutez `--quiet` pour ne garder que le rapport.
-
-## Outils externes : Nuclei, WPScan & TruffleHog
-
-En plus de ses collecteurs natifs, clearkey lance **[Nuclei](https://github.com/projectdiscovery/nuclei)**
-et **[WPScan](https://github.com/wpscanteam/wpscan)** **pendant** la recherche de
-secrets (en parallèle, même scan), et replie leurs résultats dans le rapport
-unifié comme findings de catégorie `vuln` (`NUCLEI:<template>`, `WPSCAN:VULN`…).
-**[TruffleHog](https://github.com/trufflesecurity/trufflehog)** complète la
-détection de secrets sur **le contenu que clearkey a récupéré** (findings
-`TRUFFLEHOG:<détecteur>`, catégorie `secret`) : ~800 détecteurs, vérification
-« valide/mort » et décodage base64/hex intégré.
-
-- **Installation = prérequis** (pas des paquets pip — clearkey reste zéro-dépendance) :
-  - Nuclei : binaire Go — `go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest`
-    (ou une release). Pensez à `nuclei -update-templates`.
-  - WPScan : gem Ruby — `gem install wpscan`.
-  - TruffleHog : binaire Go — release depuis
-    [trufflesecurity/trufflehog](https://github.com/trufflesecurity/trufflehog/releases),
-    ou `brew install trufflehog`.
-- **Auto-activation** : si le binaire est présent dans le `PATH` (ou donné via
-  `--nuclei-bin`/`--wpscan-bin`/`--trufflehog-bin`), l'outil tourne
-  automatiquement. Absent → il est simplement ignoré (un avertissement sur
-  `stderr`), le reste du scan continue.
-- **Désactivation** : `--no-nuclei` / `--no-wpscan` / `--no-trufflehog`.
-- **Pass-through intégral** : `--nuclei-args "…"` / `--wpscan-args "…"` /
-  `--trufflehog-args "…"` passent n'importe quels arguments natifs (y compris
-  l'énumération/brute-force WPScan `--passwords`, `-e u`, etc.). Rien n'est
-  filtré — **vos actifs uniquement**.
-- **Jeton WPScan** : `--wpscan-api-token` ou `$WPSCAN_API_TOKEN` (base WPVulnDB).
-- **TruffleHog — fonctionnement** : clearkey dépose le contenu récupéré
-  (HTML/JS/config, dédupliqué) dans un **dossier temporaire sécurisé**, borné et
-  **supprimé en fin de scan**, puis lance `trufflehog filesystem` dessus une fois
-  la collecte terminée. `--trufflehog-only-verified` ne garde que les secrets
-  **confirmés vivants** (anti-faux-positifs) ; sinon tout remonte, les vérifiés
-  marqués CRITICAL. Temps mur borné par `--trufflehog-timeout` (défaut 600 s).
-- **Concurrence** : au plus `--integration-workers` (défaut 4) processus
-  Nuclei/WPScan à la fois, sur l'ensemble des hôtes ; temps mur borné par
-  `--nuclei-timeout`/`--wpscan-timeout`.
-
-> ⚠️ **Tests actifs.** Contrairement au cœur de clearkey (GET/HEAD, lecture
-> seule), Nuclei et WPScan effectuent des **requêtes actives** contre la cible,
-> et la vérification TruffleHog fait des **appels sortants** (lecture seule) aux
-> fournisseurs pour tester les clés trouvées. Ne les utilisez que sur des actifs
-> que vous possédez. clearkey ne recopie **jamais** les valeurs capturées
-> (Nuclei `extracted-results`, TruffleHog `Raw`) dans ses findings.
-
-### Mode offensif (`--aggressive`) — vos actifs uniquement
-
-Un seul interrupteur pousse Nuclei et WPScan à fond. clearkey reste **lecture
-seule par défaut** : ces attaques actives ne tournent **que** si vous passez
-`--aggressive` (jamais automatiquement).
-
-- **Nuclei** reçoit `-dast -fuzzing-mode multiple -fuzzing-type replace -tags
-  intrusive,default-login` → fuzzing/DAST (SQLi/XSS/SSTI via les templates DAST),
-  sondes intrusives, essais d'identifiants. L'OOB (Interactsh) est déjà actif par
-  défaut dans Nuclei ; pour un serveur self-hosted, `--nuclei-args "-iserver … -itoken …"`.
-- **WPScan** reçoit `--enumerate vp,vt,tt,cb,dbe,u,m --plugins-detection
-  aggressive`. Le **brute force** de connexion ne s'ajoute (`--password-attack
-  wp-login`) **que** si vous fournissez une wordlist via `--wpscan-passwords`
-  (comptes via `--wpscan-usernames`, défaut `admin`).
-
-Le préréglage est injecté **avant** vos `--nuclei-args`/`--wpscan-args`, qui
-peuvent donc l'affiner ou le surcharger. DAST et brute force sont lents → pensez
-à relever `--nuclei-timeout`/`--wpscan-timeout`.
-
-**Wordlists en Docker** : si `wpscan` tourne via le wrapper Docker, le conteneur
-ne voit pas vos fichiers Windows. Le wrapper monte `%USERPROFILE%\wordlists` en
-`/wordlists` (lecture seule) ; passez donc `--wpscan-passwords
-/wordlists/passwords.txt`. Déposez vos listes dans ce dossier.
-
-Lanceur clic : **`scan-aggressive.bat`** (demande la wordlist, met `--aggressive`
-et les timeouts élevés). Pour un scan normal, `scan.bat`.
-
-### Furtivité & HTTP (gérer les WAF) — s'applique à **tout le tool**
-
-Ces réglages s'appliquent au trafic **propre de clearkey** (ses GET/HEAD) **et**
-à Nuclei **et** à WPScan — un WAF bloque tout le monde, pas seulement WPScan.
-Tous opt-in ; sans eux, le comportement est identique à aujourd'hui.
-
-- **Identité** : `--user-agent "…"` (UA fixe) ou `--random-user-agent` (un UA
-  navigateur réaliste choisi une fois pour tout le scan) ; `--header "K: V"`
-  (répétable) ; `--cookie "a=b; c=d"`.
-- **Réseau** : `--proxy http://host:port` (proxy explicite, sinon
-  `$HTTP(S)_PROXY`) ; `--insecure` pour ignorer les erreurs TLS (désactivé par
-  défaut — n'affaiblit le TLS que si vous le passez).
-- **Volume / anti-WAF** : `--throttle MS` (délai mini entre requêtes) et
-  `--stealth` (préréglage furtif : détection **passive** côté WPScan, débit
-  réduit côté Nuclei, lenteur côté cœur). `--stealth` est l'opposé d'`--aggressive`
-  — ne les combinez pas.
-
-```powershell
-python -m clearkey https://monsite.com --i-own-these-assets --stealth --random-user-agent --proxy http://127.0.0.1:8080
-```
-
-### Secrets en clair → `secrets-en-clair.txt`
-
-Avec `--out-dir`, dès qu'au moins un secret est détecté, clearkey écrit
-`secrets-en-clair.txt` dans le dossier de résultats : un fichier **structuré**
-(vrais secrets d'abord, jetons publics à part) montrant les valeurs **en clair**,
-précédé d'un bandeau d'avertissement. Le fichier est écrit de façon atomique, en
-permissions `0600`, et le dossier `resultats/` est déjà `.gitignore`. Désactivez-le
-avec `--no-cleartext-file`, ou préférez le coffre chiffré (`--vault`).
 
 ## Ce que chaque finding indique
 
@@ -334,15 +209,7 @@ fournisseur = éditer ce JSON (repli intégré si le fichier manque).
 - Lecture seule : uniquement GET/HEAD (une seule requête POST, l'introspection
   GraphQL, sans mutation). Aucune charge destructrice, aucun essai de mot de passe.
 - Vos actifs uniquement (confirmation de propriété).
-- Aucune valeur de secret dans les findings ni les rapports **structurés**
-  (table/json/html/sarif/junit). Seuls `secrets-en-clair.txt` (opt-out) et le
-  coffre chiffré (`--vault`) contiennent des valeurs.
-- **Exception explicite** : les intégrations `--nuclei`/`--wpscan` sortent de ce
-  cadre lecture seule (requêtes actives), et la vérification `--trufflehog`
-  fait des appels sortants vers les fournisseurs ; TruffleHog matérialise aussi
-  le contenu récupéré dans un dossier temporaire (borné, supprimé en fin de
-  scan). Tous auto-activés si installés, bornés et réservés à vos actifs. Voir
-  « Outils externes » ci-dessus.
+- Aucune valeur de secret dans les findings ni les rapports.
 
 ## Développement
 

@@ -6,7 +6,6 @@ mutations + archive + buckets) ; voir Options pour alléger (--fast).
 """
 from __future__ import annotations
 
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -38,38 +37,6 @@ class Options:
     # Mode --pages uniquement : rapatrier la puissance du scan profond, 1×/hôte.
     follow_assets: bool = False   # JS même-domaine + source maps + SW/manifest
     probe_host: bool = False      # chemins sensibles + endpoints (actuator/phpinfo…) + exposition
-    # Intégrations externes (Nuclei / WPScan) — auto-activées si binaire présent.
-    nuclei: bool = True           # False = --no-nuclei
-    wpscan: bool = True           # False = --no-wpscan
-    nuclei_bin: str | None = None   # chemin résolu (ou override --nuclei-bin)
-    wpscan_bin: str | None = None
-    nuclei_args: str = ""         # pass-through d'arguments natifs (--nuclei-args)
-    wpscan_args: str = ""
-    nuclei_timeout: int = 300     # temps mur max du processus (s)
-    wpscan_timeout: int = 600
-    integration_workers: int = 4  # processus Nuclei/WPScan simultanés max
-    wpscan_api_token: str = ""    # jeton WPVulnDB (ou $WPSCAN_API_TOKEN)
-    # TruffleHog : scanne le contenu récupéré (ContentSink), pas une URL.
-    trufflehog: bool = True       # False = --no-trufflehog
-    trufflehog_bin: str | None = None
-    trufflehog_args: str = ""
-    trufflehog_timeout: int = 600
-    trufflehog_only_verified: bool = False   # --trufflehog-only-verified
-    # Préréglage offensif (opt-in --aggressive) : pousse Nuclei (DAST/intrusive)
-    # et WPScan (énumération agressive + brute force si wordlist). Vos actifs only.
-    aggressive: bool = False
-    wpscan_passwords: str = ""    # wordlist de mots de passe → active le brute force
-    wpscan_usernames: str = "admin"  # comptes à forcer (avec wpscan_passwords)
-    # Couche HTTP/furtivité globale (cœur + Nuclei + WPScan). Tous opt-in ;
-    # sans eux, en-têtes et argv identiques à aujourd'hui.
-    user_agent: str = ""          # UA fixe partout
-    random_user_agent: bool = False  # un UA navigateur aléatoire par run
-    headers: tuple = ()           # en-têtes "K: V" ajoutés (répétable)
-    cookie: str = ""              # cookie envoyé partout
-    proxy: str = ""               # proxy explicite (sinon $HTTP(S)_PROXY)
-    insecure: bool = False        # désactive la vérif TLS (défaut OFF)
-    stealth: bool = False         # préréglage furtif (anti-WAF)
-    throttle: int = 0             # délai mini entre requêtes (ms)
 
     @classmethod
     def fast(cls, **kw):
@@ -80,8 +47,7 @@ class Options:
 
 
 def scan_url(base_url: str, client, opts: Options,
-             reveal: list | None = None, progress=None,
-             sink=None) -> tuple[list[Finding], list[str]]:
+             reveal: list | None = None, progress=None) -> tuple[list[Finding], list[str]]:
     """Analyse une URL. `client` est soit un objet Http, soit une FACTORY
     (callable sans argument) qui en fabrique un : chaque hôte reçoit alors son
     propre client, donc le --delay est appliqué PAR HÔTE et aucun état mutable
@@ -127,52 +93,11 @@ def scan_url(base_url: str, client, opts: Options,
         got = list(f)
         for blob in blobs:
             got += detect.scan_blob(blob, reveal)
-            if sink is not None:          # alimente TruffleHog avec le contenu récupéré
-                sink.add(blob.source, blob.text)
         findings += got
         errors += e
         total += len(got)
         emit("source", name=name, found=len(got))
     emit("done", found=total)
-    return findings, errors
-
-
-def _integration_tools(opts):
-    """Liste [(nom, run)] des intégrations activées dont le binaire est résolu."""
-    tools = []
-    if getattr(opts, "nuclei_bin", None):
-        from .integrations import nuclei
-        tools.append(("nuclei", nuclei.run))
-    if getattr(opts, "wpscan_bin", None):
-        from .integrations import wpscan
-        tools.append(("wpscan", wpscan.run))
-    return tools
-
-
-def _trufflehog_enabled(opts) -> bool:
-    """TruffleHog actif ssi son binaire a été résolu (passe post-collecte)."""
-    return bool(getattr(opts, "trufflehog_bin", None))
-
-
-def run_integrations(roots, opts, progress=None) -> tuple[list[Finding], list[str]]:
-    """Lance chaque (racine × outil activé) en parallèle, borné par
-    integration_workers. Renvoie (findings, errors) ; ne lève jamais."""
-    tools = _integration_tools(opts)
-    if not tools or not roots:
-        return [], []
-    findings: list[Finding] = []
-    errors: list[str] = []
-    cap = max(1, getattr(opts, "integration_workers", 4))
-    with ThreadPoolExecutor(max_workers=cap) as pool:
-        jobs = [(name, pool.submit(fn, root, opts))
-                for root in roots for name, fn in tools]
-        for name, fut in jobs:
-            try:
-                f, e = fut.result()
-                findings += f
-                errors += e
-            except Exception as ex:
-                errors.append(f"{name} : {type(ex).__name__} : {ex}")
     return findings, errors
 
 
@@ -189,72 +114,24 @@ def scan(urls: list[str], opts: Options,
     # Factory : un client HTTP neuf par hôte (pas d'objet partagé entre threads ;
     # le --delay cadence chaque hôte indépendamment).
     def make_client():
-        return Http.from_opts(opts)
+        return Http(timeout=opts.timeout, delay=opts.delay)
     if reveal is None and opts.check_live:
         reveal = []
     findings, errors = [], []
-    # Intégrations (Nuclei/WPScan) : lancées EN PARALLÈLE du scan natif, dans un
-    # thread de fond, bornées par integration_workers ; jointes avant le dédoublon.
-    integ: dict = {}
-    integ_thread = None
-    if _integration_tools(opts):
-        from .bulk import hosts as _host_roots
-        roots = _host_roots(urls)
-
-        def _bg():
-            integ["r"] = run_integrations(roots, opts, progress)
-        integ_thread = threading.Thread(target=_bg, daemon=True)
-        integ_thread.start()
-    # TruffleHog : un seul ContentSink partagé pour tout le run, alimenté pendant
-    # le scan (scan_url), puis scanné APRÈS la collecte ; nettoyé en finally.
-    # Créé juste avant le try/finally pour qu'aucun dossier temp ne fuie si la
-    # mise en place ci-dessus échoue.
-    sink = None
-    if _trufflehog_enabled(opts):
-        from .integrations import trufflehog
-        sink = trufflehog.ContentSink()
-    try:
-        with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
-            jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress, sink)) for u in urls]
-            for u, fut in jobs:
-                try:
-                    f, e = fut.result()
-                    findings += f
-                    errors += e
-                except Exception as ex:
-                    errors.append(f"{u} : erreur inattendue {type(ex).__name__} : {ex}")
-                if checkpoint:
-                    try:
-                        checkpoint(list(findings))   # rapport partiel au fil de l'eau
-                    except Exception:
-                        pass
-        # Passe TruffleHog sur le contenu récupéré (le sink est désormais rempli).
-        if sink is not None:
-            from .integrations import trufflehog
-            tf, te = trufflehog.run(sink, opts)
-            findings += tf
-            errors += te
+    with ThreadPoolExecutor(max_workers=max(1, opts.workers)) as pool:
+        jobs = [(u, pool.submit(scan_url, u, make_client, opts, reveal, progress)) for u in urls]
+        for u, fut in jobs:
+            try:
+                f, e = fut.result()
+                findings += f
+                errors += e
+            except Exception as ex:
+                errors.append(f"{u} : erreur inattendue {type(ex).__name__} : {ex}")
             if checkpoint:
                 try:
-                    checkpoint(list(findings))
+                    checkpoint(list(findings))   # rapport partiel au fil de l'eau
                 except Exception:
                     pass
-    finally:
-        # Toujours joindre le thread d'intégration (même sur sortie anormale type
-        # Ctrl-C) : sinon les processus nuclei/wpscan enfants resteraient orphelins.
-        if integ_thread is not None:
-            integ_thread.join()
-            f, e = integ.get("r", ([], []))
-            findings += f
-            errors += e
-            if checkpoint:
-                try:
-                    checkpoint(list(findings))
-                except Exception:
-                    pass
-        # Toujours supprimer le dossier temporaire du sink (contenu transitoire).
-        if sink is not None:
-            sink.cleanup()
     if opts.check_live and reveal:
         if progress:
             try:

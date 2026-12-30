@@ -7,19 +7,6 @@
 > #1 regroupement par secret · #2 gravité contextuelle · #3 corpus +
 > précision/rappel en CI (plancher 0,95) · #4 `--baseline` (diff) · #5
 > `docs/DETECTEURS.md`. Voir ce dernier pour la portée et les limites par détecteur.
->
-> **Extension (hors cœur) : intégrations Nuclei, WPScan & TruffleHog — livrée.**
-> Lancées *pendant* la recherche de secrets, auto-activées si les binaires sont
-> présents, résultats repliés dans le rapport (findings `vuln` pour Nuclei/WPScan,
-> `secret` pour TruffleHog). Volontairement **hors des « contraintes
-> invariantes »** ci-dessous : elles exécutent des binaires externes et font des
-> **tests actifs** (Nuclei/WPScan au-delà du GET/HEAD ; vérification TruffleHog =
-> appels sortants aux fournisseurs). TruffleHog scanne le **contenu récupéré** via
-> un dossier temporaire borné, supprimé en fin de scan. Fencing : auto-off si
-> absents, bornées (`--integration-workers`, timeouts), actifs à soi, et aucune
-> valeur de secret capturée (Nuclei `extracted-results`, TruffleHog `Raw`) n'est
-> recopiée. Le dump `secrets-en-clair.txt` (opt-out `--no-cleartext-file`) est un
-> canal en clair assumé, parallèle au coffre.
 
 ## Principe directeur
 

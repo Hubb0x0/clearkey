@@ -1,12 +1,5 @@
 from clearkey.scan import Options, scan, scan_url
 from tests.conftest import FakeResp, FakeHttp
-from types import SimpleNamespace
-
-
-def _factory(route):
-    # scan.py construit le client via Http.from_opts(opts) : on expose un
-    # faux client avec la meme fabrique (ignore opts).
-    return SimpleNamespace(from_opts=lambda opts: FakeHttp(route))
 
 SECRET = "SG.AbCdEfGh12345678.ZzYyXxWw0011223344556677889900aabbCCddEE"
 
@@ -64,7 +57,7 @@ def _multi_route(url, method):
 
 def test_workers_parallel_gives_correct_deduped_results(monkeypatch):
     # client NEUF par hôte via la factory (pas d'objet partagé entre threads)
-    monkeypatch.setattr("clearkey.scan.Http", _factory(_multi_route))
+    monkeypatch.setattr("clearkey.scan.Http", lambda timeout, delay: FakeHttp(_multi_route))
     opts = Options.fast(workers=4)  # 2 URL, 4 workers > 1
     findings, errors, _ = scan(["https://a.test/", "https://b.test/"], opts)
     # EXPOSED_FILE sur a.test et b.test : regroupé en un finding, 2 emplacements
@@ -79,7 +72,7 @@ def test_workers_parallel_gives_correct_deduped_results(monkeypatch):
 
 
 def test_same_url_twice_is_deduped(monkeypatch):
-    monkeypatch.setattr("clearkey.scan.Http", _factory(_multi_route))
+    monkeypatch.setattr("clearkey.scan.Http", lambda timeout, delay: FakeHttp(_multi_route))
     once, _, _ = scan(["https://a.test/"], Options.fast(workers=1))
     twice, _, _ = scan(["https://a.test/", "https://a.test/"], Options.fast(workers=2))
     assert len(twice) == len(once)  # le même actif deux fois ne double pas les findings

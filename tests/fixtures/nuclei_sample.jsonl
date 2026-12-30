@@ -1,3 +1,0 @@
-{"template-id":"git-config","info":{"name":"Git Config Exposure","severity":"high"},"matched-at":"https://ex.com/.git/config"}
-{"template-id":"tech-detect","info":{"name":"Tech","severity":"info"},"host":"ex.com","extracted-results":["SG.FAKE.SECRET"]}
-{"template-id":"trunc

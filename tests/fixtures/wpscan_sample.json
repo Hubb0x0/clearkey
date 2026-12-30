@@ -1,3 +1,0 @@
-{"plugins":{"contact-form-7":{"vulnerabilities":[{"title":"CF7 XSS","references":{"cve":["2024-1234"]}}]}},
- "interesting_findings":[{"type":"config_backup","to_s":"wp-config.php.bak","url":"https://ex.com/wp-config.php.bak"}],
- "users":{"admin":{},"editor":{}}}

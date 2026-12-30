@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import threading
 
@@ -59,13 +60,6 @@ def _make_progress():
 from . import __version__, report
 from .model import ClearkeyError, crank, dedupe
 from .scan import Options, scan
-# Rendu/écriture des résultats (voir output.py). Ré-exportés ici pour que `main`
-# et les tests existants continuent de les appeler via `clearkey.cli.<nom>`.
-from .output import (  # noqa: F401  (ré-export)
-    _SEV_RANK, _SEV_TAG, _CLEARTEXT_HEADER, _snippet, _cleartext_report,
-    _print_cleartext, _get_vault_password, _write_vault, _open_vault_cmd,
-    _write_reports, _write_cleartext_file, _print_diff,
-)
 
 FORMATS = ["table", "json", "html", "sarif", "junit"]
 CONFIDENCES = ["high", "medium", "low"]
@@ -100,6 +94,175 @@ def _confirm_ownership(args) -> None:
     else:
         raise ClearkeyError("confirmation requise : relancez avec --i-own-these-assets "
                             "(à n'utiliser que pour VOS actifs)")
+
+
+_SEV_RANK = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+_SEV_TAG = {"CRITICAL": "CRITIQUE", "HIGH": "ÉLEVÉ", "MEDIUM": "MOYEN",
+            "LOW": "PUBLIC", "INFO": "INFO"}
+
+
+_SNIPPET_KW = ("storefront", "client_secret", "access_key", "secret_key",
+               "api_key", "apikey", "secret", "token", "password", "passwd",
+               "credential", "auth", "api", "key", "pass", "dsn")
+
+
+def _snippet(text: str, width: int = 220, hardcap: int = 2000) -> str:
+    """Tronque une ligne énorme (page minifiée) AUTOUR du jeton, sans le couper.
+    On garde le jeton (plus long run proche d'un mot-clé de secret) en entier et un
+    peu de contexte ; le reste du bruit HTML est remplacé par « … »."""
+    t = text.strip()
+    if len(t) <= width:
+        return t
+    runs = list(re.finditer(r"[A-Za-z0-9_\-./=+:~]{12,}", t))
+    low = t.lower()
+    kwpos = min((low.find(k) for k in _SNIPPET_KW if k in low), default=-1)
+    anchor = None
+    if kwpos != -1:
+        after = [r for r in runs if r.start() >= kwpos]   # la VALEUR suit le nom
+        anchor = after[0] if after else None
+    if anchor is None and runs:
+        anchor = max(runs, key=lambda r: r.end() - r.start())
+    if anchor is None:
+        return t[:width].rstrip() + " …(tronqué)"
+    s0, e0 = anchor.start(), anchor.end()
+    if kwpos != -1 and kwpos < s0:
+        s0 = kwpos                                        # inclut le nom (TOKEN=…)
+    w = min(hardcap, max(width, (e0 - s0) + 40))
+    center = (s0 + e0) // 2
+    s = max(0, center - w // 2)
+    e = min(len(t), s + w)
+    s = max(0, e - w)
+    return ("…" if s > 0 else "") + t[s:e] + ("…" if e < len(t) else "")
+
+
+def _cleartext_report(reveal: list) -> str:
+    """Construit l'affichage TRIÉ des secrets en clair (vrais secrets d'abord,
+    jetons publics à part). Même rendu pour l'écran (--show-secrets) et le
+    coffre chiffré (--vault). Renvoie le texte complet."""
+    lines = ["SECRETS EN CLAIR (à ne partager avec personne)"]
+    if not reveal:
+        lines.append("  aucun")
+        return "\n".join(lines)
+    # Regroupe par (emplacement, ligne) ; garde la gravité la plus forte vue pour
+    # cette ligne et fusionne les contextes. (tuple rétro-compatible : [0]=source,
+    # [1]=ligne, [2]=ctx, puis [3]=gravité, [4]=fournisseur, [5]=titre.)
+    agg: dict = {}
+    for entry in reveal:
+        where, line = entry[0], entry[1]
+        ctx = entry[2] if len(entry) > 2 else []
+        sev = entry[3] if len(entry) > 3 else "HIGH"
+        prov = entry[4] if len(entry) > 4 else ""
+        rank = _SEV_RANK.get(sev, 1)
+        cur = agg.get((where, line))
+        if cur is None or rank < cur["rank"]:
+            agg[(where, line)] = {"rank": rank, "sev": sev, "prov": prov, "ctx": list(ctx)}
+        else:
+            for c in ctx:
+                if c not in cur["ctx"]:
+                    cur["ctx"].append(c)
+    rows = sorted(((w, l, v) for (w, l), v in agg.items()),
+                  key=lambda it: (it[2]["rank"], it[0]))
+    reels = [r for r in rows if r[2]["rank"] <= 2]     # CRITIQUE / ÉLEVÉ / MOYEN
+    publics = [r for r in rows if r[2]["rank"] >= 3]    # jetons publics (LOW/INFO)
+
+    def _bloc(titre: str, items: list) -> None:
+        lines.append("")
+        lines.append(f"  — {titre} —")
+        if not items:
+            lines.append("    (aucun)")
+            return
+        for where, line, v in items:
+            tag = _SEV_TAG.get(v["sev"], v["sev"])
+            label = f"[{tag}] {v['prov']}".rstrip()
+            lines.append(f"  {label}  {where}")
+            lines.append(f"      {_snippet(line)}")
+            for c in v["ctx"]:
+                lines.append(f"        · {_snippet(c)}")
+
+    _bloc(f"/!\\ VRAIS SECRETS A TRAITER ({len(reels)})", reels)
+    _bloc(f"jetons publics - sans gravite ({len(publics)})", publics)
+    return "\n".join(lines)
+
+
+def _print_cleartext(reveal: list) -> None:
+    print("\n" + _cleartext_report(reveal), file=sys.stderr)
+
+
+def _get_vault_password(args, confirm: bool) -> str:
+    """Mot de passe du coffre : --vault-pass, sinon $CLEARKEY_VAULT_PASS, sinon
+    demandé au clavier (sans écho). À la CRÉATION, on le demande deux fois."""
+    import getpass
+    pw = getattr(args, "vault_pass", None) or os.environ.get("CLEARKEY_VAULT_PASS")
+    if not pw:
+        pw = getpass.getpass("Mot de passe du coffre : ")
+        if confirm and pw != getpass.getpass("Confirmez le mot de passe : "):
+            raise ClearkeyError("les mots de passe ne correspondent pas")
+    if not pw:
+        raise ClearkeyError("mot de passe vide : coffre non écrit")
+    return pw
+
+
+def _write_vault(args, reveal: list) -> None:
+    """Écrit les secrets révélés dans un COFFRE CHIFFRÉ (opt-in --vault)."""
+    from . import vault
+    pw = _get_vault_password(args, confirm=True)
+    blob = vault.seal(_cleartext_report(reveal).encode("utf-8"), pw)
+    tmp = args.vault + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(blob)
+    os.replace(tmp, args.vault)
+    print(f"\nCoffre chiffré écrit : {args.vault}", file=sys.stderr)
+    print("  Rouvrez-le avec :  clearkey --ouvrir-coffre "
+          f"{args.vault}", file=sys.stderr)
+    print("  GARDEZ votre mot de passe : sans lui, le coffre est IRRÉCUPÉRABLE.",
+          file=sys.stderr)
+
+
+def _open_vault_cmd(args) -> int:
+    """Mode --ouvrir-coffre : déchiffre un coffre et l'affiche à l'écran."""
+    from . import vault
+    try:
+        with open(args.open_vault, "rb") as fh:
+            data = fh.read()
+    except OSError as e:
+        print(f"erreur : coffre introuvable : {e}", file=sys.stderr)
+        return 2
+    try:
+        pw = _get_vault_password(args, confirm=False)
+        clear = vault.open_vault(data, pw)
+    except (ClearkeyError, vault.VaultError) as e:
+        print(f"erreur : {e}", file=sys.stderr)
+        return 2
+    print("\n" + clear.decode("utf-8", "replace"), file=sys.stderr)
+    return 0
+
+
+def _write_reports(out_dir: str, findings: list, errors: list) -> list:
+    """Écrit rapport.html/.json/.sarif dans out_dir, de façon ATOMIQUE (écriture
+    dans un .tmp puis renommage) : un lecteur ne voit jamais un fichier à moitié
+    écrit, même pendant un flush au fil de l'eau. Renvoie les chemins écrits."""
+    os.makedirs(out_dir, exist_ok=True)
+    written = []
+    for fmt, name in (("html", "rapport.html"), ("json", "rapport.json"),
+                      ("sarif", "rapport.sarif")):
+        path = os.path.join(out_dir, name)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(report.render(fmt, findings, errors))
+        os.replace(tmp, path)   # atomique sur le même volume
+        written.append(path)
+    return written
+
+
+def _print_diff(findings: list, fixed: list) -> None:
+    """Résumé de comparaison à la référence (nouveau / inchangé / corrigé)."""
+    new = sum(1 for f in findings if f.change == "new")
+    print(f"\nComparaison à la référence : {new} nouveau(x), "
+          f"{len(findings) - new} inchangé(s), {len(fixed)} corrigé(s)", file=sys.stderr)
+    for rule, prov, title in fixed[:20]:
+        print(f"  corrigé : {title}", file=sys.stderr)
+    if len(fixed) > 20:
+        print(f"  … (+{len(fixed) - 20})", file=sys.stderr)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -170,57 +333,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--expand-subdomains", action="store_true",
                    help="découvrir les sous-domaines via Certificate Transparency (crt.sh) "
                         "et les ajouter aux cibles — VOS domaines uniquement")
-    # --- Intégrations externes : Nuclei & WPScan (auto si installés) ---
-    p.add_argument("--no-nuclei", action="store_true", help="ne pas lancer Nuclei")
-    p.add_argument("--no-wpscan", action="store_true", help="ne pas lancer WPScan")
-    p.add_argument("--nuclei-bin", metavar="CHEMIN", help="binaire nuclei (sinon PATH)")
-    p.add_argument("--wpscan-bin", metavar="CHEMIN", help="binaire wpscan (sinon PATH)")
-    p.add_argument("--nuclei-args", default="", metavar="\"…\"",
-                   help="arguments natifs supplémentaires passés à nuclei (pass-through)")
-    p.add_argument("--wpscan-args", default="", metavar="\"…\"",
-                   help="arguments natifs supplémentaires passés à wpscan (pass-through)")
-    p.add_argument("--nuclei-timeout", type=int, default=300,
-                   help="temps mur max du processus nuclei (s)")
-    p.add_argument("--wpscan-timeout", type=int, default=600,
-                   help="temps mur max du processus wpscan (s)")
-    p.add_argument("--integration-workers", type=int, default=4,
-                   help="processus Nuclei/WPScan simultanés max (défaut 4)")
-    p.add_argument("--wpscan-api-token", default="", metavar="JETON",
-                   help="jeton WPVulnDB (sinon $WPSCAN_API_TOKEN)")
-    p.add_argument("--no-trufflehog", action="store_true", help="ne pas lancer TruffleHog")
-    p.add_argument("--trufflehog-bin", metavar="CHEMIN", help="binaire trufflehog (sinon PATH)")
-    p.add_argument("--trufflehog-args", default="", metavar="\"…\"",
-                   help="arguments natifs supplémentaires passés à trufflehog (pass-through)")
-    p.add_argument("--trufflehog-timeout", type=int, default=600,
-                   help="temps mur max du processus trufflehog (s)")
-    p.add_argument("--trufflehog-only-verified", action="store_true",
-                   help="ne garder que les secrets VÉRIFIÉS vivants (anti-faux-positifs)")
-    p.add_argument("--aggressive", action="store_true",
-                   help="mode offensif (vos actifs only) : Nuclei DAST/intrusive + "
-                        "WPScan énumération agressive & brute force")
-    p.add_argument("--wpscan-passwords", default="", metavar="CHEMIN",
-                   help="wordlist de mots de passe WPScan → active le brute force (avec --aggressive)")
-    p.add_argument("--wpscan-usernames", default="admin", metavar="COMPTES",
-                   help="comptes à forcer par WPScan (défaut admin)")
-    # Couche HTTP / furtivité globale (cœur + Nuclei + WPScan).
-    p.add_argument("--user-agent", default="", metavar="STR",
-                   help="User-Agent fixe (cœur + Nuclei + WPScan)")
-    p.add_argument("--random-user-agent", action="store_true",
-                   help="un User-Agent navigateur aléatoire pour tout le scan")
-    p.add_argument("--header", action="append", default=[], metavar="\"K: V\"",
-                   dest="headers", help="en-tête HTTP ajouté partout (répétable)")
-    p.add_argument("--cookie", default="", metavar="\"a=b; c=d\"",
-                   help="cookie envoyé partout")
-    p.add_argument("--proxy", default="", metavar="URL",
-                   help="proxy explicite (cœur + Nuclei + WPScan)")
-    p.add_argument("--insecure", action="store_true",
-                   help="désactive la vérification TLS (défaut : activée)")
-    p.add_argument("--stealth", action="store_true",
-                   help="mode furtif anti-WAF : détection passive + lenteur")
-    p.add_argument("--throttle", type=int, default=0, metavar="MS",
-                   help="délai mini entre requêtes, en ms (cœur + Nuclei + WPScan)")
-    p.add_argument("--no-cleartext-file", action="store_true",
-                   help="ne pas écrire secrets-en-clair.txt dans --out-dir")
     p.add_argument("--i-own-these-assets", action="store_true",
                    help="confirme sans question que ces actifs vous appartiennent")
     p.add_argument("--quiet", action="store_true",
@@ -289,7 +401,7 @@ def main(argv=None) -> int:
         if args.expand_subdomains:
             from . import discover
             from .http import Http, host_of, normalize
-            dcli = Http.from_opts(args)   # UA/proxy/furtivité aussi sur crt.sh
+            dcli = Http(timeout=args.timeout)
             try:
                 extra = discover.expand(targets, dcli, host_of, normalize)
             finally:
@@ -328,48 +440,14 @@ def main(argv=None) -> int:
         opts.follow_assets = args.follow_assets
         opts.probe_host = args.probe_host
 
-        # Intégrations externes (Nuclei/WPScan) : mapper les flags puis résoudre
-        # les binaires UNE fois (auto-activées si présentes).
-        opts.nuclei = not args.no_nuclei
-        opts.wpscan = not args.no_wpscan
-        opts.nuclei_bin = args.nuclei_bin
-        opts.wpscan_bin = args.wpscan_bin
-        opts.nuclei_args = args.nuclei_args
-        opts.wpscan_args = args.wpscan_args
-        opts.nuclei_timeout = args.nuclei_timeout
-        opts.wpscan_timeout = args.wpscan_timeout
-        opts.integration_workers = args.integration_workers
-        opts.wpscan_api_token = args.wpscan_api_token
-        opts.trufflehog = not args.no_trufflehog
-        opts.trufflehog_bin = args.trufflehog_bin
-        opts.trufflehog_args = args.trufflehog_args
-        opts.trufflehog_timeout = args.trufflehog_timeout
-        opts.trufflehog_only_verified = args.trufflehog_only_verified
-        opts.aggressive = args.aggressive
-        opts.wpscan_passwords = args.wpscan_passwords
-        opts.wpscan_usernames = args.wpscan_usernames
-        opts.user_agent = args.user_agent
-        opts.random_user_agent = args.random_user_agent
-        opts.headers = tuple(args.headers)
-        opts.cookie = args.cookie
-        opts.proxy = args.proxy
-        opts.insecure = args.insecure
-        opts.stealth = args.stealth
-        opts.throttle = args.throttle
-        from .integrations import resolve_binaries
-        resolve_binaries(opts, emit=lambda m: print(m, file=sys.stderr))
-
         if args.pages:
             mode = "liste de pages (async)" if args.use_async else "liste de pages"
         else:
             mode = "par hôte" if args.by_host else ("mode rapide" if args.fast else "exhaustif")
         print(f"clearkey : audit de {len(targets)} actif(s) — {mode} — "
               f"{workers} hôte(s) en parallèle", file=sys.stderr)
-        # reveal collecté si on valide en direct, affiche les secrets, écrit un
-        # coffre, OU écrit secrets-en-clair.txt dans --out-dir.
-        _want_cleartext = bool(args.out_dir and not args.no_cleartext_file)
-        reveal = [] if (args.check_live or args.show_secrets or args.vault
-                        or _want_cleartext) else None
+        # reveal collecté si on valide en direct, affiche les secrets, OU écrit un coffre.
+        reveal = [] if (args.check_live or args.show_secrets or args.vault) else None
         progress = None if args.quiet else _make_progress()
 
         # Rapport AU FIL DE L'EAU : avec --out-dir, on réécrit les fichiers après
@@ -412,11 +490,6 @@ def main(argv=None) -> int:
             print(f"\nRapports écrits dans : {args.out_dir}", file=sys.stderr)
             for pth in written:
                 print(f"  - {pth}", file=sys.stderr)
-            if _want_cleartext:
-                ct = _write_cleartext_file(args.out_dir, reveal or [])
-                if ct:
-                    print(f"  - {ct}  (/!\\ SECRETS EN CLAIR — ne pas partager)",
-                          file=sys.stderr)
         else:
             out = report.render(args.format, shown, errors)
             if args.output:

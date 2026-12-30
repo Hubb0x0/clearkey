@@ -19,5 +19,5 @@ htmlcov/
 /report.sarif
 /report.xml
 
-# Sorties de scan générées par scan.bat
+# Sorties de scan générées par scan.sh / scan.bat
 /resultats/

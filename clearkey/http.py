@@ -20,40 +20,6 @@ UA = "clearkey/0.1 (audit de secrets, lecture seule)"
 BODY_CAP = 2_000_000
 SCRIPT_CAP = 1_000_000
 
-# UA navigateurs réalistes pour --random-user-agent (un seul choisi par run, pour
-# que TOUT le trafic clearkey ait l'air du même navigateur).
-UA_POOL = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like "
-    "Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, "
-    "like Gecko) Version/17.4 Safari/605.1.15",
-    "Mozilla/5.0 (X11; Linux x86_64; rv:123.0) Gecko/20100101 Firefox/123.0",
-)
-
-
-def effective_ua(opts) -> str:
-    """UA à utiliser partout (cœur + Nuclei + WPScan) : --user-agent fixe, sinon
-    un UA aléatoire si --random-user-agent, sinon l'UA clearkey par défaut."""
-    import random
-    ua = getattr(opts, "user_agent", "") or ""
-    if ua:
-        return ua
-    if getattr(opts, "random_user_agent", False):
-        return random.choice(UA_POOL)
-    return UA
-
-
-def parse_headers(items) -> dict:
-    """["K: V", …] -> {"K": "V"}. Une entrée sans ':' est ignorée."""
-    out: dict = {}
-    for item in items or ():
-        if ":" in item:
-            k, v = item.split(":", 1)
-            k = k.strip()
-            if k:
-                out[k] = v.strip()
-    return out
-
 
 class FetchError(Exception):
     pass
@@ -87,52 +53,17 @@ class Http:
     le tunnel proxy à la main). Un hôte étant traité séquentiellement par un seul
     thread, la connexion n'est jamais utilisée en parallèle."""
 
-    def __init__(self, timeout: int = 15, context=None, delay: float = 0.0,
-                 ua: str | None = None, headers: dict | None = None,
-                 cookie: str = "", proxy: str = ""):
+    def __init__(self, timeout: int = 15, context=None, delay: float = 0.0):
         self.timeout = timeout
         self.delay = delay
         self._ctx = context or ssl.create_default_context()
         self._conns: dict = {}                      # (scheme, host, port) -> connexion
-        # En-têtes de base envoyés sur CHAQUE requête (keep-alive et urllib) :
-        # UA effectif, en-têtes personnalisés, cookie. Un en-tête passé à fetch()
-        # les complète/surcharge.
-        self._base: dict = {"User-Agent": ua or UA, "Accept": "*/*"}
-        self._base.update(headers or {})
-        if cookie:
-            self._base["Cookie"] = cookie
-        # Proxy explicite -> voie urllib (on ne gère pas le tunnel en keep-alive).
-        if proxy:
-            self._proxied = True
-            phandler = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-        else:
-            self._proxied = bool(urllib.request.getproxies())
-            phandler = urllib.request.ProxyHandler()
-        https = urllib.request.HTTPSHandler(context=self._ctx)
-        self._follow = urllib.request.build_opener(phandler, https)
-        self._noredir = urllib.request.build_opener(phandler, _NoRedirect, https)
-
-    @classmethod
-    def from_opts(cls, opts):
-        """Fabrique un client depuis les Options : UA effectif, en-têtes/cookie,
-        proxy, TLS (--insecure), et délai (--throttle > --stealth > --delay)."""
-        throttle = getattr(opts, "throttle", 0) or 0
-        if throttle:
-            delay = throttle / 1000.0
-        elif getattr(opts, "stealth", False):
-            delay = 1.0
-        else:
-            delay = getattr(opts, "delay", 0.0)
-        ctx = None
-        if getattr(opts, "insecure", False):
-            ctx = ssl.create_default_context()
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-        return cls(timeout=getattr(opts, "timeout", 15), context=ctx, delay=delay,
-                   ua=effective_ua(opts),
-                   headers=parse_headers(getattr(opts, "headers", None)),
-                   cookie=getattr(opts, "cookie", "") or "",
-                   proxy=getattr(opts, "proxy", "") or "")
+        self._proxied = bool(urllib.request.getproxies())
+        proxy = urllib.request.ProxyHandler()
+        https = urllib.request.HTTPSHandler(context=context) if context \
+            else urllib.request.HTTPSHandler()
+        self._follow = urllib.request.build_opener(proxy, https)
+        self._noredir = urllib.request.build_opener(proxy, _NoRedirect, https)
 
     # --- keep-alive ---------------------------------------------------------
     def _conn_for(self, scheme, host, port):
@@ -159,8 +90,7 @@ class Http:
         u = urlsplit(url)
         scheme, host, port = u.scheme, u.hostname, u.port
         path = urlunsplit(("", "", u.path or "/", u.query, "")) or "/"
-        h = dict(self._base)
-        h["Connection"] = "keep-alive"
+        h = {"User-Agent": UA, "Accept": "*/*", "Connection": "keep-alive"}
         h.update(headers or {})
         status = body = respheaders = loc = None
         for attempt in (1, 2):                      # une connexion réutilisée peut être morte
@@ -189,7 +119,7 @@ class Http:
     # --- repli urllib (proxy) ----------------------------------------------
     def _fetch_urllib(self, url, method, follow, headers, data) -> Resp:
         opener = self._follow if follow else self._noredir
-        h = dict(self._base)
+        h = {"User-Agent": UA, "Accept": "*/*"}
         h.update(headers or {})
         req = urllib.request.Request(url, method=method, headers=h, data=data)
         try:
