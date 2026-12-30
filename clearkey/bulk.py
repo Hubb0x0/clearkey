@@ -162,7 +162,7 @@ def _host_enrich(cli, first_url, opts, reveal):
     from .http import FetchError, root_of, normalize, host_of
     from .sources import (Ctx, pages as _pages, files as _files,
                           endpoints as _endpoints, exposure as _exposure,
-                          gitdump as _gitdump)
+                          gitdump as _gitdump, fingerprint as _fingerprint)
     url = normalize(first_url)
     root = root_of(url)
     try:
@@ -184,7 +184,7 @@ def _host_enrich(cli, first_url, opts, reveal):
         # Borné et à fort rendement : chemins sensibles + endpoints de dump d'env
         # + reconstruction d'un .git exposé (code + historique).
         # (Wayback et buckets restent au scan profond : trop lents pour les listes.)
-        mods += [_files, _endpoints, _exposure, _gitdump]
+        mods += [_files, _endpoints, _exposure, _gitdump, _fingerprint]
     fo, eo = [], []
     for src in mods:
         try:

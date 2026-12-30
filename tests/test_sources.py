@@ -1,6 +1,7 @@
 import json
 
-from clearkey.sources import Ctx, archive, buckets, endpoints, exposure, files, pages
+from clearkey.sources import (Ctx, archive, buckets, endpoints, exposure, files,
+                              fingerprint, pages)
 from tests.conftest import FakeResp
 
 
@@ -111,6 +112,68 @@ def test_wordlist_paths_probed(make_client):
     urls = [u for (u, _m) in c.calls]
     assert any(u.endswith("/custom-secret.conf") for u in urls)
     assert any(u.endswith("/weird.bak") for u in urls)
+
+
+# --- endpoints : niveau A étendu (misconfig prouvable par GET) ---------------
+def test_misconfig_installer_flagged(make_client):
+    def route(url, method):
+        if url.endswith("/wp-admin/install.php"):
+            return FakeResp(body=b"<html><title>WordPress &rsaquo; Installation</title></html>")
+        return None
+
+    _, f, _ = endpoints.collect(_ctx(make_client(route), aggressive_discovery=True))
+    assert any(x.rule == "MISCONFIG_EXPOSED" and "install.php" in x.source for x in f)
+
+
+def test_misconfig_gated_off(make_client):
+    def route(url, method):
+        if url.endswith("/wp-admin/install.php"):
+            return FakeResp(body=b"<html>WordPress Installation</html>")
+        return None
+
+    c = make_client(route)
+    endpoints.collect(_ctx(c))                       # agressif OFF
+    assert not any("/wp-admin/install.php" in u for (u, _m) in c.calls)
+
+
+def test_misconfig_soft404_not_flagged(make_client):
+    def route(url, method):                          # page d'app sans marqueur
+        return FakeResp(body=b"<html><body>home</body></html>")
+
+    _, f, _ = endpoints.collect(_ctx(make_client(route), aggressive_discovery=True))
+    assert not any(x.rule == "MISCONFIG_EXPOSED" for x in f)
+
+
+# --- fingerprint : niveau B (version divulguée, non confirmé) ----------------
+def test_fingerprint_generator_meta(make_client):
+    home = FakeResp(body=b'<meta name="generator" content="WordPress 6.2.1" />',
+                    url="https://ex.test/")
+    _, f, _ = fingerprint.collect(_ctx(make_client(lambda u, m: None), home=home))
+    assert any(x.rule == "VERSION_DISCLOSURE" and "WordPress 6.2.1" in x.title for x in f)
+    assert all(x.severity == "LOW" for x in f)
+
+
+def test_fingerprint_server_header(make_client):
+    home = FakeResp(body=b"<html></html>", url="https://ex.test/",
+                    headers={"Server": "Apache/2.4.41 (Ubuntu)", "X-Powered-By": "PHP/7.4.3"})
+    _, f, _ = fingerprint.collect(_ctx(make_client(lambda u, m: None), home=home))
+    titles = " ".join(x.title for x in f)
+    assert "Apache 2.4.41" in titles and "PHP 7.4.3" in titles
+
+
+def test_fingerprint_readme_gated(make_client):
+    def route(url, method):
+        if url.endswith("/readme.html"):
+            return FakeResp(body=b"<h1>WordPress</h1> Version 5.8.1")
+        return None
+
+    c_off = make_client(route)
+    fingerprint.collect(_ctx(c_off, home=FakeResp(body=b"", url="https://ex.test/")))
+    assert not any("/readme.html" in u for (u, _m) in c_off.calls)   # OFF : non sondé
+    c_on = make_client(route)
+    _, f, _ = fingerprint.collect(_ctx(c_on, home=FakeResp(body=b"", url="https://ex.test/"),
+                                        aggressive_discovery=True))
+    assert any("WordPress 5.8.1" in x.title for x in f)              # ON : remonté
 
 
 # --- files : nouveaux chemins haute-signal (compte de service GCP, .pgpass) --

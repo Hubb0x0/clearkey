@@ -47,6 +47,25 @@ AGGR_DEBUG = [
     ("/debug/default/view", (b"Yii Debugger", b"yii\\debug", b"yii-debug"), "HIGH"),
     ("/index.php?r=debug/default/view", (b"Yii Debugger", b"yii\\debug"), "HIGH"),
 ]
+# Misconfigs prouvables par un simple GET (niveau A étendu) : installeurs laissés
+# en place, outils d'admin BDD et consoles accessibles. Marqueurs forts → on ne
+# signale QUE si la page attendue est bien servie (anti-soft-404). Lecture seule :
+# on constate l'exposition, on ne s'y connecte pas et on n'exécute rien.
+AGGR_MISCONFIG = [
+    ("/wp-admin/install.php", (b"wordpress",), "HIGH"),
+    ("/wp-admin/setup-config.php", (b"setup-config", b"wp-config"), "HIGH"),
+    ("/installation/index.php", (b"joomla",), "HIGH"),
+    ("/core/install.php", (b"drupal",), "HIGH"),
+    ("/install.php", (b"installation wizard", b"setup wizard", b"database password"), "HIGH"),
+    ("/setup/", (b"magento", b"setup wizard"), "HIGH"),
+    ("/phpmyadmin/setup/index.php", (b"phpmyadmin",), "HIGH"),
+    ("/phpmyadmin/", (b"phpmyadmin",), "MEDIUM"),
+    ("/pma/", (b"phpmyadmin",), "MEDIUM"),
+    ("/adminer.php", (b"adminer",), "MEDIUM"),
+    ("/dbadmin/", (b"adminer", b"phpmyadmin"), "MEDIUM"),
+    ("/manager/html", (b"tomcat web application manager",), "MEDIUM"),
+    ("/h2-console/", (b"h2 console",), "MEDIUM"),
+]
 
 
 def _walk(obj, prefix=""):
@@ -121,6 +140,21 @@ def collect(ctx: Ctx):
             blobs.append(Blob(ctx.root + path, r.body.decode("utf-8", "replace"), False))
             findings.append(Finding("DEBUG_PAGE", sev, "high", "exposure",
                                     f"Endpoint de debug/info accessible : {path}", ctx.root + path))
+
+    # 2c. Misconfigs prouvables par GET (installeurs, admin BDD, consoles).
+    if aggr:
+        for path, markers, sev in AGGR_MISCONFIG:
+            try:
+                r = c.fetch(ctx.root + path, follow=False)
+            except FetchError:
+                continue
+            if r.status != 200 or not r.body:
+                continue
+            low = r.body[:20000].lower()
+            if not any(m.lower() in low for m in markers):
+                continue                      # pas la page attendue : on écarte
+            findings.append(Finding("MISCONFIG_EXPOSED", sev, "high", "exposure",
+                                    f"Interface sensible accessible : {path}", ctx.root + path))
 
     # 3. endpoints JSON de config.
     for path in json_endpoints:
