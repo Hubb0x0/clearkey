@@ -42,6 +42,25 @@ def test_placeholders_filtered():
     assert scan_blob(Blob("x.env", 'SENDGRID_PASSWORD=<your-key-here>', True)) == []
 
 
+def test_minified_property_not_flagged():
+    # JS livré : propriété minifiée i.password n'est pas un identifiant (faux positif)
+    page = 'var r="resend";t.email=a;i.password="zzzzzzzzzzzzyyyyyyyy";'
+    assert scan_blob(Blob("chunk.js", page, False)) == []
+
+
+def test_prose_entropy_not_flagged():
+    # prose JSON : un id/hash à forte entropie près du mot « emails » n'est pas un secret
+    blob = '{"text":"reply to all support and general emails",' \
+           '"id":"aGVsbG9Xb3JsZEhpZ2hFbnRyb3B5VmFsdWUxMjM0"}'
+    assert scan_blob(Blob("api.json", blob, True)) == []
+
+
+def test_entropy_with_secret_key_still_flagged():
+    # même valeur mais clé « secret » voisine → toujours détectée (recall préservé)
+    blob = 'mailer = yes\nmail_api_secret = "aGVsbG9Xb3JsZEhpZ2hFbnRyb3B5VmFsdWUxMjM0"'
+    assert any(x.rule.endswith("CREDENTIAL") for x in scan_blob(Blob("c.env", blob, True)))
+
+
 def test_high_value_formats():
     r = _rules(scan_blob(Blob("b.js",
         "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----", False)))

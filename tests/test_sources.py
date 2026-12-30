@@ -66,6 +66,17 @@ def test_files_mutations_gated(make_client):
     assert any(u.endswith("/config.php.swp") for u in seen)
 
 
+# --- files : soft-404 / SPA ne doit pas faire passer l'accueil pour un fichier --
+def test_files_soft404_html_not_flagged(make_client):
+    spa = b'<!doctype html><html><body>api=1 secret=2 password=3 key=4</body></html>'
+
+    def route(url, method):
+        return FakeResp(body=spa, ctype="text/html")   # 200 + page d'app pour TOUT chemin
+
+    _, findings, _ = files.collect(_ctx(make_client(route), mutations=False))
+    assert not any(f.rule == "EXPOSED_FILE" for f in findings)
+
+
 # --- files : nouveaux chemins haute-signal (compte de service GCP, .pgpass) --
 def test_files_flags_gcp_service_account(make_client):
     sa = (b'{"type":"service_account","client_email":"x@y.iam.gserviceaccount.com",'

@@ -169,6 +169,12 @@ def collect(ctx: Ctx):
             continue
         if r.status != 200 or not r.body:
             continue
+        # Soft-404 / SPA : un site qui renvoie 200 + la page d'app pour TOUT chemin
+        # ne doit pas faire passer l'accueil pour un fichier exposé. Un .env/.json/
+        # .yml/clé n'est jamais du HTML.
+        head = r.body[:600].lstrip().lower()
+        if "html" in r.ctype.lower() or head.startswith(b"<!doctype") or head.startswith(b"<html"):
+            continue
         hit = sig(r.body, r.ctype) if sig else _MARKERS(r.body, r.ctype)
         if not hit:
             continue

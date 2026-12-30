@@ -33,6 +33,12 @@ _VAGUE = re.compile(r"(?:.*\.)?(?:auth_?)?(?:pass|password|passwd|pwd|api_?key|a
 # Noms de variable qui « sentent » le mot de passe/secret (ex. EMAIL_HOST_PASSWORD) :
 # on tente alors de rattacher au fournisseur via le contexte voisin.
 _PWISH = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api_?key)$", re.I)
+# Propriété d'objet minifiée (JS livré) : i.password, e.token… — pas un littéral
+# de secret. Une VRAIE clé serait prise par son FORMAT avant d'arriver ici.
+_MINIFIED_KEY = re.compile(r"(?i)^[a-z$_]\.(?:password|passwd|pwd|token|secret|api_?key)$")
+# Indice de clé « secret » juste avant une valeur à forte entropie : sans lui, on
+# prendrait un id/hash de prose JSON pour un identifiant (faux positif).
+_ENTROPY_KEYHINT = re.compile(r"(?i)(pass|pwd|secret|token|api[_-]?key|credential|mailer|smtp|auth|dsn)")
 
 # Clé « <produit>_api_key » : on en extrait le PRODUIT pour ne pas l'étiqueter au
 # petit bonheur via un hôte mail voisin (ex. TINYMCE_API_KEY classé « SMTP »).
@@ -204,6 +210,10 @@ def _match(lines: list[str], i: int, bare: bool):
 
     for m in _ASSIGN.finditer(line):
         value = m["quoted"] or (m["bare"] if bare else None)
+        # JS livré : une propriété minifiée (i.password, e.token) n'est pas un
+        # littéral de secret — on l'ignore (une VRAIE clé serait prise par son format).
+        if not bare and _MINIFIED_KEY.match(m["key"]):
+            continue
         if value and not _PLACEHOLDER.search(value) and not secretscan.is_example(value):
             service = providers.identify(m["key"])
             # Fournisseur mail/sms GÉNÉRIQUE + nom vague (« email_host_password ») :
@@ -265,11 +275,14 @@ def _match(lines: list[str], i: int, bare: bool):
         return ("PUBLIC_ENV_KEY",
                 f"Variable à préfixe public exposée (livrée au client) : {m['key']}",
                 "low", "")
-    # Dernier recours (config seulement) : valeur à forte entropie près d'un contexte mail/SMS.
+    # Dernier recours (config seulement) : valeur à forte entropie DONT la clé
+    # voisine évoque un secret — sinon on prend un id/hash de prose JSON pour une clé.
     if bare and (service := around()):
         for m in _HIGH_ENTROPY.finditer(line):
             val = m.group(1) or m.group(2)
-            if val and not _PLACEHOLDER.search(val) and _shannon(val) >= 4.0:
+            before = line[max(0, m.start() - 48):m.start()]
+            if val and not _PLACEHOLDER.search(val) and _shannon(val) >= 4.0 \
+                    and _ENTROPY_KEYHINT.search(before):
                 r, t, p = _named(service, "valeur à forte entropie")
                 return r, t, "low", p
     return None
