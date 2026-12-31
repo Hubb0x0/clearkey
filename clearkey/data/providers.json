@@ -41,8 +41,7 @@
     "office365": "Microsoft 365",
     "outlook": "Outlook",
     "loops": "Loops",
-    "postmarkapp": "Postmark",
-    "tem": "Scaleway TEM"
+    "postmarkapp": "Postmark"
   },
   "sms": {
     "twilio": "Twilio",

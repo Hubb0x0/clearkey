@@ -69,6 +69,44 @@ _INTERESTING = re.compile(r"\.(env|sql|ya?ml|json|properties|conf|cfg|ini|php|ba
                           r"|config|secret|backup|dump|credential", re.I)
 _TEXT_ARCHIVE = re.compile(r"\.sql$", re.I)
 
+# --- Validation du CONTENU d'une archive ------------------------------------
+# Un 200 ne prouve rien : un site qui renvoie sa page d'accueil (HTML, 200) pour
+# TOUT chemin ferait passer /backup.zip, /dump.sql… pour des sauvegardes exposées
+# (faux positif massif). On exige donc que le corps SOIT réellement l'archive
+# annoncée : magic bytes par extension (binaire), ou marqueurs SQL (texte).
+_ARCHIVE_MAGIC = (
+    (".zip", (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")),
+    (".tgz", (b"\x1f\x8b",)), (".tar.gz", (b"\x1f\x8b",)), (".gz", (b"\x1f\x8b",)),
+    (".7z", (b"7z\xbc\xaf\x27\x1c",)),
+    (".rar", (b"Rar!\x1a\x07\x00", b"Rar!\x1a\x07\x01")),
+    (".bz2", (b"BZh",)), (".xz", (b"\xfd7zXZ\x00",)),
+)
+_SQL_MARKERS = (b"insert into", b"create table", b"drop table", b"alter table",
+                b"-- mysql", b"-- dump", b"mysqldump", b"pg_dump", b"begin transaction",
+                b"create database", b"lock tables", b"values (")
+
+
+def _looks_html(body: bytes, ctype: str) -> bool:
+    head = body[:600].lstrip().lower()
+    return ("html" in (ctype or "").lower()
+            or head.startswith(b"<!doctype") or head.startswith(b"<html")
+            or head.startswith(b"<head") or head.startswith(b"<body"))
+
+
+def _real_archive(path: str, body: bytes, ctype: str) -> bool:
+    """Vrai si le corps EST l'archive annoncée (pas une page HTML renvoyée en 200)."""
+    if _looks_html(body, ctype):
+        return False
+    low = path.lower()
+    if low.endswith(".sql"):                       # dump SQL : texte, pas de magic bytes
+        return any(m in body[:8000].lower() for m in _SQL_MARKERS)
+    if low.endswith(".tar"):                        # tar POSIX : "ustar" à l'offset 257
+        return body[257:262] == b"ustar"
+    for ext, magics in _ARCHIVE_MAGIC:
+        if low.endswith(ext):
+            return any(body.startswith(m) for m in magics)
+    return b"\x00" in body[:4000]                   # extension inconnue : au moins du binaire
+
 
 def collect(ctx: Ctx):
     blobs, findings, errors = [], [], []
@@ -107,6 +145,13 @@ def collect(ctx: Ctx):
         except FetchError:
             continue
         if r.status != 200 or not r.body:
+            continue
+        # Hôte catch-all : renvoie sa page passe-partout pour tout chemin → pas une archive.
+        if getattr(ctx, "soft404", None) is not None and ctx.soft404.matches(r.body):
+            continue
+        # Le corps doit VRAIMENT être l'archive annoncée (magic bytes / SQL), pas
+        # une page HTML renvoyée en 200. Sinon : faux positif → écarté.
+        if not _real_archive(path, r.body, r.ctype):
             continue
         sev = "CRITICAL" if path.endswith(".sql") else "HIGH"
         findings.append(Finding("BACKUP_ARCHIVE", sev, "high", "exposure",

@@ -28,7 +28,7 @@ BUILTIN_MAIL = {
     "sendgrid_api_key": "SendGrid", "mailgun_api_key": "Mailgun", "mg_api_key": "Mailgun",
     "mailersend_api_key": "MailerSend", "ionos": "IONOS", "gandi": "Gandi",
     "gmail": "Gmail", "office365": "Microsoft 365", "outlook": "Outlook",
-    "loops": "Loops", "postmarkapp": "Postmark", "tem": "Scaleway TEM",
+    "loops": "Loops", "postmarkapp": "Postmark",
 }
 BUILTIN_SMS = {
     "twilio": "Twilio", "vonage": "Vonage", "nexmo": "Vonage (Nexmo)", "plivo": "Plivo",
@@ -90,8 +90,13 @@ GENERIC = {"mail": re.compile(r"smtp|mail", re.I), "sms": re.compile(r"(?<![a-z]
 
 
 def _word(names) -> re.Pattern:
+    # Frontière de mot des deux côtés : avant, pas de lettre (casse ignorée) ;
+    # APRÈS, pas de lettre MINUSCULE (sensible à la casse via (?-i:…)). Ainsi un
+    # nom court comme « ovh » ne matche plus « overhead », ni « tem » « temperature »,
+    # tout en gardant le camelCase (« sendgridApiKey » : « sendgrid » suivi d'un « A »
+    # majuscule = nouveau mot, donc toujours reconnu).
     return re.compile("(?<![a-z])(" + "|".join(sorted(map(re.escape, names), key=len, reverse=True))
-                      + ")", re.I)
+                      + r")(?-i:(?![a-z]))", re.I)
 
 
 _MAIL, _SMS = _word(MAIL), _word(SMS)
