@@ -64,6 +64,13 @@ def _is_label_value(key: str, value: str) -> bool:
 # Indice de clé « secret » juste avant une valeur à forte entropie : sans lui, on
 # prendrait un id/hash de prose JSON pour un identifiant (faux positif).
 _ENTROPY_KEYHINT = re.compile(r"(?i)(pass|pwd|secret|token|api[_-]?key|credential|mailer|smtp|auth|dsn)")
+# Un fournisseur SPÉCIFIQUE tiré d'une ligne VOISINE n'est retenu que si cette
+# ligne porte un indice d'HÔTE/DOMAINE (smtp, ://, @, ou un TLD pointé). Sinon un
+# nom de marque qui flotte dans du HTML/JS (« powered by Mailgun », import sentry)
+# étiquetterait à tort un identifiant voisin. (Correctif : étiquetage par domaine.)
+_PROVIDER_CONTEXT = re.compile(
+    r"""(?ix) :// | @ | \bsmtp\b | \bdsn\b
+        | \.[a-z]{2,24}(?=[/:?\s"'<>]|$)""")
 
 # Clé « <produit>_api_key » : on en extrait le PRODUIT pour ne pas l'étiqueter au
 # petit bonheur via un hôte mail voisin (ex. TINYMCE_API_KEY classé « SMTP »).
@@ -193,15 +200,23 @@ def _match(lines: list[str], i: int, bare: bool):
             return r, t, "high", p
 
     def around():
-        # Préfère un fournisseur SPÉCIFIQUE (SendGrid…) au générique « SMTP » —
-        # sinon un simple « email » sur la ligne courante masquerait l'hôte voisin.
+        # Préfère un fournisseur SPÉCIFIQUE (SendGrid…) au générique « SMTP ».
+        # Un fournisseur spécifique tiré d'une ligne VOISINE n'est retenu que si
+        # cette ligne porte un indice d'hôte/domaine (voir _PROVIDER_CONTEXT) —
+        # pas un simple nom de marque cité en prose/HTML/JS. Sur la ligne courante
+        # (j == i), le nom est assez proche de la clé pour être retenu tel quel.
         generic = None
         for d in range(6):
             for j in (i - d, i + d):
-                if 0 <= j < len(lines) and (found := providers.identify(lines[j])):
-                    if found[1] not in ("SMTP", "service SMS"):
-                        return found
+                if not (0 <= j < len(lines)):
+                    continue
+                found = providers.identify(lines[j])
+                if not found:
+                    continue
+                if found[1] in ("SMTP", "service SMS"):
                     generic = generic or found
+                elif j == i or _PROVIDER_CONTEXT.search(lines[j]):
+                    return found
         return generic
 
     # SES : nom d'utilisateur SMTP (clé IAM AKIA…) dans un contexte mail/SES.
