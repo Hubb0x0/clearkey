@@ -97,7 +97,9 @@ def _scan_page(client: Http, url: str, reveal, soft=None):
     if soft is not None and soft.matches(r.body):
         return [], []                       # page passe-partout (catch-all) : rien de réel
     blob = Blob(url, r.body.decode("utf-8", "replace"), _bare_for(url, r.ctype))
-    return detect.scan_blob(blob, reveal), []
+    found = detect.scan_blob(blob, reveal)
+    found += detect.scan_headers(r, url, reveal)   # secrets en en-tête (Set-Cookie, X-Api-Key…)
+    return found, []
 
 
 def _emit(progress, kind, **kw):

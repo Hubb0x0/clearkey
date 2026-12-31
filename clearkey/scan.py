@@ -100,6 +100,11 @@ def scan_url(base_url: str, client, opts: Options,
     if home is None:
         run_sources = []
         errors.append(f"{host} : racine injoignable — enrichissement ignoré (hôte probablement mort)")
+    else:
+        # Secrets transitant par les en-têtes de la page d'accueil (hors corps).
+        hf = detect.scan_headers(home, url, reveal)
+        findings += hf
+        total += len(hf)
     for src in run_sources:
         name = src.__name__.rsplit(".", 1)[-1]
         try:
