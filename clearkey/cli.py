@@ -547,10 +547,19 @@ def main(argv=None) -> int:
             with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write(recon.to_json())
             os.replace(tmp, args.recon_map)
+            # Compagnon lisible (.txt) : même contenu, résumé humain.
+            txt_path = (args.recon_map[:-5] if args.recon_map.endswith(".json")
+                        else args.recon_map) + ".txt"
+            tmp2 = txt_path + ".tmp"
+            with open(tmp2, "w", encoding="utf-8") as fh:
+                fh.write(recon.to_text())
+            os.replace(tmp2, txt_path)
             s = recon.to_dict()["summary"]
-            print(f"\nCarte de reconnaissance écrite : {args.recon_map}", file=sys.stderr)
+            print(f"\nCarte de reconnaissance écrite : {args.recon_map} (+ {txt_path} lisible)",
+                  file=sys.stderr)
             print(f"  {s['urls_seen']} URL(s) vue(s), {s['hosts']} hôte(s), "
-                  f"{s['findings']} finding(s) dont {s['secrets']} secret(s)", file=sys.stderr)
+                  f"{s['forms']} formulaire(s), {s['findings']} finding(s) dont "
+                  f"{s['secrets']} secret(s)", file=sys.stderr)
         return _gate(findings, args.fail_on)
     except ClearkeyError as e:
         print(f"erreur : {e}", file=sys.stderr)

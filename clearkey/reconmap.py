@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import json
 import threading
+from html.parser import HTMLParser
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 from .http import host_of
 
@@ -77,6 +79,55 @@ def _notable_headers(resp) -> dict:
     return out
 
 
+# --- Parseur de formulaires (lecture seule, stdlib) -------------------------
+class _FormParser(HTMLParser):
+    """Extrait les <form> : action, méthode, champs (nom + type), et détecte un
+    login (présence d'un champ type=password). N'émet rien, ne suit rien."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms: list = []
+        self._cur = None
+
+    def handle_starttag(self, tag, attrs):
+        a = {k.lower(): (v or "") for k, v in attrs}
+        if tag == "form":
+            if self._cur is not None:
+                self.forms.append(self._cur)           # <form> non fermée : on clôt
+            self._cur = {"action": a.get("action", ""),
+                         "method": (a.get("method") or "get").lower(),
+                         "fields": [], "login": False}
+        elif tag in ("input", "select", "textarea") and self._cur is not None:
+            name = a.get("name") or a.get("id") or ""
+            ftype = (a.get("type") or "text").lower() if tag == "input" else tag
+            if name or ftype == "password":
+                self._cur["fields"].append({"name": name, "type": ftype})
+                if ftype == "password":
+                    self._cur["login"] = True
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self._cur is not None:
+            self.forms.append(self._cur)
+            self._cur = None
+
+
+def _parse_forms(body: bytes, base_url: str) -> list:
+    """Liste des formulaires d'une page HTML, action résolue en URL absolue."""
+    try:
+        p = _FormParser()
+        p.feed(body[:1_000_000].decode("utf-8", "replace"))
+        if p._cur is not None:
+            p.forms.append(p._cur)
+        for f in p.forms:
+            f["action"] = urljoin(base_url, f["action"]) if f["action"] else base_url
+        return p.forms
+    except Exception:
+        return []
+
+
 class ReconMap:
     """Inventaire thread-safe. Branché via `observe` sur le client HTTP, puis
     complété par `finalize(findings)` en fin de scan."""
@@ -85,8 +136,9 @@ class ReconMap:
         self._lock = threading.Lock()
         self.urls: dict = {}        # url -> {status, type, length}
         self.headers: dict = {}     # url -> {en-têtes notables}
-        self.forms: list = []       # [{url, action, method, fields, login}] (phase 2)
-        self.params: dict = {}      # host -> [noms de paramètres] (phase 2)
+        self.forms: list = []       # [{action, method, fields, login}]
+        self.params: dict = {}      # host -> [noms de paramètres]
+        self._form_sigs: set = set()  # dédoublonnage des formulaires identiques
         self._findings: dict = {}   # category -> rule -> [résumés] (rempli par finalize)
 
     # --- alimentation en direct (observateur HTTP) -------------------------
@@ -95,13 +147,33 @@ class ReconMap:
         try:
             url = getattr(resp, "url", "") or ""
             ctype = (getattr(resp, "ctype", "") or "").split(";", 1)[0].strip()
-            entry = {"status": getattr(resp, "status", 0), "type": ctype,
-                     "length": len(getattr(resp, "body", b"") or b"")}
+            body = getattr(resp, "body", b"") or b""
+            entry = {"status": getattr(resp, "status", 0), "type": ctype, "length": len(body)}
             notable = _notable_headers(resp)
+            host = host_of(url)
+            # Paramètres : noms des query strings + champs de formulaire.
+            param_names = list(parse_qs(urlsplit(url).query, keep_blank_values=True)) if url else []
+            forms = []
+            if host and b"<form" in body[:500_000].lower():
+                for fm in _parse_forms(body, url):
+                    sig = (fm["action"], fm["method"],
+                           tuple(sorted(f'{x["name"]}:{x["type"]}' for x in fm["fields"])), fm["login"])
+                    forms.append((sig, fm))
+                    param_names += [x["name"] for x in fm["fields"] if x["name"]]
             with self._lock:
-                self.urls[url] = entry
-                if notable:
-                    self.headers[url] = notable
+                if url:
+                    self.urls[url] = entry
+                    if notable:
+                        self.headers[url] = notable
+                for sig, fm in forms:                   # dédoublonnage des formulaires identiques
+                    if sig not in self._form_sigs:
+                        self._form_sigs.add(sig)
+                        self.forms.append(fm)
+                if host and param_names:
+                    cur = self.params.setdefault(host, [])
+                    for n in param_names:
+                        if n and n not in cur:
+                            cur.append(n)
         except Exception:
             pass
 
@@ -159,3 +231,70 @@ class ReconMap:
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), ensure_ascii=False, indent=2, sort_keys=False)
+
+    def to_text(self) -> str:
+        """Résumé humain lisible (compagnon du JSON). Agrège par hôte/catégorie ;
+        ne montre jamais de valeur de secret (le JSON n'en contient déjà pas)."""
+        from collections import Counter
+        d = self.to_dict()
+        s = d["summary"]
+        L = ["CARTE DE RECONNAISSANCE", "=" * 23,
+             f"{s['urls_seen']} URL · {s['hosts']} hôte(s) · {s['forms']} formulaire(s) · "
+             f"{s['findings']} finding(s) ({s['secrets']} secret(s))"]
+
+        L.append("")
+        L.append(f"HÔTES ({len(d['hosts'])})")
+        L += [f"  - {h}" for h in d["hosts"]]
+
+        codes = Counter(u["status"] for u in d["urls"])
+        if codes:
+            L += ["", "STATUTS HTTP", "  " + "   ".join(f"{c}: {n}" for c, n in sorted(codes.items()))]
+
+        # En-têtes notables agrégés par hôte.
+        tech: dict = {}
+        for url, h in d["headers"].items():
+            bag = tech.setdefault(host_of(url), {"srv": set(), "cookies": set(), "auth": set(), "cors": set()})
+            for k in ("Server", "X-Powered-By", "X-AspNet-Version", "Via", "X-Runtime"):
+                if h.get(k):
+                    bag["srv"].add(f"{k}={h[k]}")
+            bag["cookies"].update(h.get("Set-Cookie", []))
+            if h.get("WWW-Authenticate"):
+                bag["auth"].add(h["WWW-Authenticate"])
+            if h.get("Access-Control-Allow-Origin"):
+                bag["cors"].add(h["Access-Control-Allow-Origin"])
+        if tech:
+            L += ["", "EN-TÊTES NOTABLES"]
+            for host, bag in sorted(tech.items()):
+                bits = []
+                if bag["srv"]:
+                    bits.append(", ".join(sorted(bag["srv"])))
+                if bag["cors"]:
+                    bits.append("CORS " + ",".join(sorted(bag["cors"])))
+                if bag["auth"]:
+                    bits.append("auth " + ",".join(sorted(bag["auth"])))
+                if bag["cookies"]:
+                    bits.append("cookies " + "; ".join(sorted(bag["cookies"])))
+                if bits:
+                    L.append(f"  {host} : " + " | ".join(bits))
+
+        if d["forms"]:
+            L += ["", f"FORMULAIRES ({len(d['forms'])})"]
+            for f in d["forms"]:
+                tag = "[LOGIN] " if f["login"] else ""
+                names = ", ".join(x["name"] or f'({x["type"]})' for x in f["fields"]) or "(aucun champ nommé)"
+                L.append(f"  {tag}{f['method'].upper()} {f['action']} — champs : {names}")
+
+        if d["parameters"]:
+            L += ["", "PARAMÈTRES (par hôte)"]
+            for host, names in sorted(d["parameters"].items()):
+                L.append(f"  {host} : " + ", ".join(names))
+
+        if d["findings"]:
+            L += ["", f"FINDINGS ({s['findings']})"]
+            for cat, rules in sorted(d["findings"].items()):
+                L.append(f"  {cat}")
+                for rule, items in sorted(rules.items()):
+                    sev = items[0].get("severity", "") if items else ""
+                    L.append(f"    {rule} ({len(items)}) [{sev}]")
+
+        return "\n".join(L) + "\n"
