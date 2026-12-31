@@ -169,6 +169,12 @@ def _host_enrich(cli, first_url, opts, reveal):
         home = cli.fetch(url, follow=True)
     except FetchError:
         home = None
+    # Fail-fast : racine injoignable → hôte probablement mort, on saute toute
+    # l'enrichissement (sinon des centaines de probes --thorough timeoutent une à
+    # une sur un hôte qui ne répond pas). Un hôte qui répond, même en erreur HTTP,
+    # n'est pas None → il reste sondé normalement.
+    if home is None:
+        return [], [f"{host_of(url)} : racine injoignable — enrichissement ignoré (hôte probablement mort)"]
     ctx = Ctx(root=root, base_url=url, home=home, client=cli,
               deep=False, max_pages=opts.max_pages, max_snapshots=opts.max_snapshots,
               mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets,

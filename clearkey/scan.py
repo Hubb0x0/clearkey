@@ -87,7 +87,16 @@ def scan_url(base_url: str, client, opts: Options,
               aggressive_discovery=opts.aggressive_discovery,
               wordlist_paths=getattr(opts, "wordlist_paths", ()))
     total = 0
-    for src in SOURCES:
+    # Fail-fast : si la racine est injoignable (connexion impossible → home None),
+    # l'hôte est probablement mort. Inutile de lancer des centaines de probes qui
+    # vont toutes timeouter une à une : on saute tout le probing. On NE coupe PAS
+    # sur un code 4xx/5xx (le fetch a réussi, home != None) : un site qui répond,
+    # même en 403, reste sondé à fond.
+    run_sources = SOURCES
+    if home is None:
+        run_sources = []
+        errors.append(f"{host} : racine injoignable — enrichissement ignoré (hôte probablement mort)")
+    for src in run_sources:
         name = src.__name__.rsplit(".", 1)[-1]
         try:
             blobs, f, e = src.collect(ctx)
