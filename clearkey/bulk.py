@@ -21,6 +21,7 @@ reçoit les lignes en clair, pour --show-secrets / --check-live).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import threading
 import time
 from collections import OrderedDict
@@ -82,12 +83,17 @@ def _bare_for(url: str, ctype: str) -> bool:
     return False
 
 
-def _scan_page(client: Http, url: str, reveal, soft=None):
+def _scan_page(client: Http, url: str, reveal, soft=None, seen=None):
     """Récupère UNE page et la détecte (aucun crawl). (findings, errors).
 
     `soft` : signature soft-404 de l'hôte (voir calibrate). Si la page n'est que
     la page passe-partout renvoyée pour tout chemin, on ne la scanne pas —
-    sinon le même contenu générique produit un faux positif sur chaque URL."""
+    sinon le même contenu générique produit un faux positif sur chaque URL.
+
+    `seen` : set de hash de corps déjà scannés sur CET hôte. Si le corps exact a
+    déjà été vu, on ne le re-scanne pas — une page répétée à l'identique sur N URL
+    (logo, page d'erreur, template) ne compte que pour 1, même quand la sonde
+    soft-404 ne la couvre pas. Gain de justesse (pas de gonflage) et de perf."""
     try:
         r = client.fetch(url, follow=True)
     except FetchError as e:
@@ -96,6 +102,11 @@ def _scan_page(client: Http, url: str, reveal, soft=None):
         return [], []
     if soft is not None and soft.matches(r.body):
         return [], []                       # page passe-partout (catch-all) : rien de réel
+    if seen is not None:
+        h = hashlib.sha1(r.body).digest()
+        if h in seen:
+            return [], []                   # corps identique déjà scanné sur cet hôte
+        seen.add(h)
     blob = Blob(url, r.body.decode("utf-8", "replace"), _bare_for(url, r.ctype))
     found = detect.scan_blob(blob, reveal)
     found += detect.scan_headers(r, url, reveal)   # secrets en en-tête (Set-Cookie, X-Api-Key…)
@@ -135,19 +146,19 @@ class _Throttle:
         self.delay = 0.0
 
 
-def _scan_page_resilient(client, url, reveal, thr, progress=None, host="", soft=None):
+def _scan_page_resilient(client, url, reveal, thr, progress=None, host="", soft=None, seen=None):
     """_scan_page + backoff adaptatif par hôte : si l'hôte COUPE la connexion
     (WAF/anti-flood), on attend puis on retente la même URL, et on ralentit cet
     hôte pour la suite. Les hôtes qui répondent bien ne sont jamais ralentis."""
     if thr.delay:
         time.sleep(thr.delay)
-    f, e = _scan_page(client, url, reveal, soft)
+    f, e = _scan_page(client, url, reveal, soft, seen)
     if not _looks_reset(e):
         return f, e
     _emit(progress, "throttle", host=host, url=url)
     for pause in _RESET_BACKOFF:
         time.sleep(pause)
-        f, e = _scan_page(client, url, reveal, soft)
+        f, e = _scan_page(client, url, reveal, soft, seen)
         if not _looks_reset(e):
             thr.delay = max(thr.delay, 0.8)        # reste prudent sur la suite de l'hôte
             return f, e
@@ -252,10 +263,11 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None,
         # 1×/hôte : page passe-partout soft-404, pour écarter les URL qui ne font
         # que la répéter (sinon un faux positif par URL devinée).
         soft = calibrate(cli, root_of(pages[0])) if pages else None
+        seen = set()                          # hash de corps déjà scannés sur cet hôte
         e_all, found = [], 0
         _emit(progress, "host_start", host=host, pages=len(pages))
         for k, url in enumerate(pages, 1):
-            f, e = _scan_page_resilient(cli, url, reveal, thr, progress, host, soft)
+            f, e = _scan_page_resilient(cli, url, reveal, thr, progress, host, soft, seen)
             if f:
                 with lock:
                     findings.extend(f)
@@ -314,11 +326,12 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
             thr = _Throttle()
             soft = await asyncio.to_thread(
                 calibrate, cli, root_of(pages[0])) if pages else None
+            seen = set()                      # hash de corps déjà scannés sur cet hôte
             found = 0
             _emit(progress, "host_start", host=host, pages=len(pages))
             for k, url in enumerate(pages, 1):
                 f, e = await asyncio.to_thread(
-                    _scan_page_resilient, cli, url, reveal, thr, progress, host, soft)
+                    _scan_page_resilient, cli, url, reveal, thr, progress, host, soft, seen)
                 findings.extend(f)
                 errors.extend(e)
                 found += len(f)

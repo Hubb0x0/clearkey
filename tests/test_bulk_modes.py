@@ -98,7 +98,8 @@ def test_checkpoint_called_per_host_with_growing_findings():
                     client_factory=lambda: client, checkpoint=lambda fs: snaps.append(len(fs)))
     assert len(snaps) == 3                      # un checkpoint par hôte (a, b, c)
     assert snaps == sorted(snaps) and snaps[-1] >= snaps[0]   # findings qui croissent
-    assert snaps[-1] >= 4                        # au moins une trouvaille par page
+    # a.com/1 et a.com/2 renvoient le MÊME corps → dédupliqués (1 par hôte, pas par page).
+    assert snaps[-1] >= 3                        # au moins une trouvaille par hôte
 
 
 def test_checkpoint_async_called_per_host():
