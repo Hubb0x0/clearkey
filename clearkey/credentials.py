@@ -36,6 +36,31 @@ _PWISH = re.compile(r"(?:pass(?:word|wd|phrase)?|pwd|secret|token|api_?key)$", r
 # Propriété d'objet minifiée (JS livré) : i.password, e.token… — pas un littéral
 # de secret. Une VRAIE clé serait prise par son FORMAT avant d'arriver ici.
 _MINIFIED_KEY = re.compile(r"(?i)^[a-z$_]\.(?:password|passwd|pwd|token|secret|api_?key)$")
+# Attribut HTML data-* (data-token, data-csrf, data-api-key…) : du balisage front,
+# pas un secret de config. Une VRAIE clé serait prise par son format en amont.
+_DATA_ATTR = re.compile(r"(?i)^data-[\w-]+$")
+# Valeurs qui ne sont que des LIBELLÉS d'interface, pas des secrets (champs de
+# formulaire minifiés, ex. {"singleauth_password":"Password"} dans du JS Citrix).
+_UI_LABELS = {"username", "userid", "login", "logon", "signin", "submit",
+              "continue", "cancel", "required", "optional", "captcha",
+              "domainname", "emailaddress", "confirm", "close", "save"}
+_FIELD_WORDS = {"password", "passwort", "secret", "token", "code", "pin", "otp",
+                "domain", "email", "mail", "name", "account", "user"}
+
+
+def _is_label_value(key: str, value: str) -> bool:
+    """La valeur n'est-elle qu'un libellé de champ plutôt qu'un secret ? Les
+    libellés sont capitalisés (« Password », « Username ») ; une vraie valeur
+    minuscule (« hunter2 ») n'est jamais prise pour un libellé."""
+    if not value or value[:1].islower():
+        return False
+    v = re.sub(r"[\s_-]", "", value).lower()
+    if not v.isalpha():
+        return False
+    if v in _UI_LABELS:
+        return True
+    k = re.sub(r"[\s_.\-]", "", key).lower()
+    return v in _FIELD_WORDS and v in k   # la valeur ne fait qu'écho au type du champ
 # Indice de clé « secret » juste avant une valeur à forte entropie : sans lui, on
 # prendrait un id/hash de prose JSON pour un identifiant (faux positif).
 _ENTROPY_KEYHINT = re.compile(r"(?i)(pass|pwd|secret|token|api[_-]?key|credential|mailer|smtp|auth|dsn)")
@@ -46,7 +71,8 @@ _API_SUFFIX = re.compile(r"(?i)[._-]?(?:api[._-]?key|api[._-]?secret|apikey|acce
 _FRONT_PREFIX = re.compile(r"(?i)^(?:next_public|vite|react_app|vue_app|nuxt_public|gatsby|public)[._-]")
 _GENERIC_BASE = {"", "api", "app", "auth", "access", "client", "service", "secret",
                  "private", "public", "global", "default", "key", "token", "x",
-                 "my", "env", "conf", "config", "test", "dev", "prod", "staging"}
+                 "my", "env", "conf", "config", "test", "dev", "prod", "staging",
+                 "data", "value"}
 _VENDOR_NICE = {"tinymce": "TinyMCE", "recaptcha": "reCAPTCHA", "algolia": "Algolia",
                 "mapbox": "Mapbox", "segment": "Segment", "sentry": "Sentry",
                 "datadog": "Datadog", "amplitude": "Amplitude", "mixpanel": "Mixpanel",
@@ -213,6 +239,12 @@ def _match(lines: list[str], i: int, bare: bool):
         # JS livré : une propriété minifiée (i.password, e.token) n'est pas un
         # littéral de secret — on l'ignore (une VRAIE clé serait prise par son format).
         if not bare and _MINIFIED_KEY.match(m["key"]):
+            continue
+        # Attribut HTML data-* : balisage front, jamais un identifiant de config.
+        if _DATA_ATTR.match(m["key"]):
+            continue
+        # Valeur = simple libellé de champ (« Password », « Username ») : pas un secret.
+        if value and _is_label_value(m["key"], value):
             continue
         if value and not _PLACEHOLDER.search(value) and not secretscan.is_example(value):
             service = providers.identify(m["key"])
