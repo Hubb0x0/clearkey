@@ -53,9 +53,11 @@ class Http:
     le tunnel proxy à la main). Un hôte étant traité séquentiellement par un seul
     thread, la connexion n'est jamais utilisée en parallèle."""
 
-    def __init__(self, timeout: int = 15, context=None, delay: float = 0.0):
+    def __init__(self, timeout: int = 15, context=None, delay: float = 0.0,
+                 observer=None):
         self.timeout = timeout
         self.delay = delay
+        self._observer = observer   # callable(resp) appelé à chaque réponse (carte de recon)
         self._ctx = context or ssl.create_default_context()
         self._conns: dict = {}                      # (scheme, host, port) -> connexion
         self._proxied = bool(urllib.request.getproxies())
@@ -137,13 +139,20 @@ class Http:
         if self.delay:
             time.sleep(self.delay)
         if self._proxied:                           # proxy configuré : voie urllib
-            return self._fetch_urllib(url, method, follow, headers, data)
-        try:
-            return self._fetch_keepalive(url, method, follow, headers, data)
-        except FetchError:
-            raise
-        except Exception as e:                      # garde-fou : jamais casser un scan
-            raise FetchError(str(e))
+            resp = self._fetch_urllib(url, method, follow, headers, data)
+        else:
+            try:
+                resp = self._fetch_keepalive(url, method, follow, headers, data)
+            except FetchError:
+                raise
+            except Exception as e:                  # garde-fou : jamais casser un scan
+                raise FetchError(str(e))
+        if self._observer is not None:              # carte de recon : enregistre la réponse
+            try:
+                self._observer(resp)
+            except Exception:
+                pass                                # l'observateur ne casse jamais un fetch
+        return resp
 
     def close(self):
         for key in list(self._conns):

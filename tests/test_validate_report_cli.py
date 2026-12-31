@@ -64,7 +64,7 @@ def test_cli_reads_targets_from_file(tmp_path, monkeypatch):
     f.write_text("https://a.test\n# commentaire\nhttps://b.test\n")
     captured = {}
 
-    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None):
+    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None, recon=None):
         captured["urls"] = urls
         return [], [], reveal
     monkeypatch.setattr("clearkey.cli.scan", fake_scan)
@@ -79,7 +79,7 @@ def test_cli_show_secrets_refused_with_output(tmp_path):
 
 
 def test_cli_fail_on_gate(monkeypatch):
-    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None):
+    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None, recon=None):
         return [Finding("X", "HIGH", "high", "secret", "t", "s")], [], reveal
     monkeypatch.setattr("clearkey.cli.scan", fake_scan)
     assert main(["https://a.test", "--i-own-these-assets", "--fast", "--fail-on", "high"]) == 1
@@ -87,7 +87,7 @@ def test_cli_fail_on_gate(monkeypatch):
 
 
 def test_cli_out_dir_writes_three_reports(tmp_path, monkeypatch):
-    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None):
+    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None, recon=None):
         return [Finding("X", "HIGH", "high", "secret", "t", "s")], [], reveal
     monkeypatch.setattr("clearkey.cli.scan", fake_scan)
     d = tmp_path / "resultats" / "run1"
@@ -99,7 +99,7 @@ def test_cli_out_dir_writes_three_reports(tmp_path, monkeypatch):
 
 
 def test_cli_min_confidence_filters_display(monkeypatch, capsys):
-    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None):
+    def fake_scan(urls, opts, reveal=None, progress=None, checkpoint=None, recon=None):
         return ([Finding("A", "HIGH", "high", "secret", "haute", "s1"),
                  Finding("B", "LOW", "low", "secret", "faible", "s2")], [], reveal)
     monkeypatch.setattr("clearkey.cli.scan", fake_scan)

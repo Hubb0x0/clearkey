@@ -126,7 +126,7 @@ def scan_url(base_url: str, client, opts: Options,
 
 def scan(urls: list[str], opts: Options,
          reveal: list | None = None, progress=None,
-         checkpoint=None) -> tuple[list[Finding], list[str], list | None]:
+         checkpoint=None, recon=None) -> tuple[list[Finding], list[str], list | None]:
     """Analyse chaque URL (domaines différents en parallèle) et dédoublonne.
 
     Si `reveal` est fourni (liste), les lignes en clair y sont collectées (pour
@@ -137,7 +137,8 @@ def scan(urls: list[str], opts: Options,
     # Factory : un client HTTP neuf par hôte (pas d'objet partagé entre threads ;
     # le --delay cadence chaque hôte indépendamment).
     def make_client():
-        return Http(timeout=opts.timeout, delay=opts.delay)
+        return Http(timeout=opts.timeout, delay=opts.delay,
+                    observer=recon.observe if recon is not None else None)
     if reveal is None and opts.check_live:
         reveal = []
     findings, errors = [], []

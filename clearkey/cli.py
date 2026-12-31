@@ -275,6 +275,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="écrire rapport.html + rapport.json + rapport.sarif dans ce dossier, "
                         "AU FIL DE L'EAU (réécrits après chaque hôte terminé — des résultats "
                         "même si le scan est coupé) et afficher un résumé à l'écran")
+    p.add_argument("--recon-map", nargs="?", const="recon-map.json", default=None,
+                   metavar="FICHIER",
+                   help="écrire une CARTE DE RECONNAISSANCE JSON (inventaire : URLs + statuts, "
+                        "en-têtes notables, technos, endpoints, fichiers exposés, buckets, "
+                        "secrets…) — défaut recon-map.json si aucun nom donné")
     p.add_argument("--fast", action="store_true",
                    help="alléger : pas de crawl profond, ni mutations, ni archive, ni buckets")
     p.add_argument("--max-pages", type=int, default=25, help="pages max crawlées par site (--deep)")
@@ -490,14 +495,20 @@ def main(argv=None) -> int:
                     _write_reports(args.out_dir, snap,
                                    ["(rapport partiel — scan en cours…)"])
 
+        recon = None
+        if args.recon_map:
+            from .reconmap import ReconMap
+            recon = ReconMap()
         if args.pages:
             from . import bulk
             engine = bulk.scan_pages_async if args.use_async else bulk.scan_pages
             findings, errors, reveal = engine(targets, opts, reveal=reveal,
-                                              progress=progress, checkpoint=checkpoint)
+                                              progress=progress, checkpoint=checkpoint,
+                                              recon=recon)
         else:
             findings, errors, reveal = scan(targets, opts, reveal=reveal,
-                                            progress=progress, checkpoint=checkpoint)
+                                            progress=progress, checkpoint=checkpoint,
+                                            recon=recon)
         if not args.quiet:
             print("", file=sys.stderr)  # ligne vide avant le rapport
 
@@ -530,6 +541,16 @@ def main(argv=None) -> int:
             _write_vault(args, reveal or [])
         if args.baseline:
             _print_diff(findings, fixed)
+        if recon is not None:
+            recon.finalize(findings)
+            tmp = args.recon_map + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(recon.to_json())
+            os.replace(tmp, args.recon_map)
+            s = recon.to_dict()["summary"]
+            print(f"\nCarte de reconnaissance écrite : {args.recon_map}", file=sys.stderr)
+            print(f"  {s['urls_seen']} URL(s) vue(s), {s['hosts']} hôte(s), "
+                  f"{s['findings']} finding(s) dont {s['secrets']} secret(s)", file=sys.stderr)
         return _gate(findings, args.fail_on)
     except ClearkeyError as e:
         print(f"erreur : {e}", file=sys.stderr)

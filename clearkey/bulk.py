@@ -219,7 +219,8 @@ def _enrich_enabled(opts) -> bool:
 
 
 # --- moteur threads ---------------------------------------------------------
-def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, checkpoint=None):
+def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None,
+               checkpoint=None, recon=None):
     """Mode liste de pages (threads). Un hôte = un thread, ses URL en séquentiel
     (poli, --delay), les hôtes en parallèle (--workers). Renvoie (findings,
     errors, reveal) ; valide les clés vivantes si opts.check_live.
@@ -229,7 +230,8 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
     (appelé depuis le thread principal : pas de course)."""
     if reveal is None and opts.check_live:
         reveal = []
-    make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay))
+    _obs = recon.observe if recon is not None else None
+    make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay, observer=_obs))
     groups = group_by_host(urls)
     findings, errors = [], []
     lock = threading.Lock()   # findings partagé entre threads d'hôtes
@@ -292,7 +294,8 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
 
 
 # --- moteur asyncio ---------------------------------------------------------
-def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None, checkpoint=None):
+def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None,
+                     checkpoint=None, recon=None):
     """Mode liste de pages (asyncio). Même politique (séquentiel par hôte, hôtes
     concurrents) mais ordonnancée par une boucle d'événements avec un plafond de
     concurrence = --workers. Les fetches bloquants passent par un thread
@@ -300,7 +303,8 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
     reveal)."""
     if reveal is None and opts.check_live:
         reveal = []
-    make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay))
+    _obs = recon.observe if recon is not None else None
+    make = client_factory or (lambda: Http(timeout=opts.timeout, delay=opts.delay, observer=_obs))
     groups = group_by_host(urls)
     findings, errors = [], []
 
