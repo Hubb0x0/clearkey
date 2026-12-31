@@ -165,21 +165,6 @@
       "pattern": "\\bKEY[0-9A-F]{32}_\\w{20,}",
       "kind": "sms",
       "name": "Telnyx"
-    },
-    { "pattern": "\\bAIza[0-9A-Za-z_\\-]{35}\\b", "kind": "api", "name": "Google API" },
-    { "pattern": "\\bxox[baprse]-[0-9A-Za-z-]{10,48}\\b", "kind": "api", "name": "Slack" },
-    { "pattern": "https://hooks\\.slack\\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,}", "kind": "api", "name": "Slack (webhook)" },
-    { "pattern": "\\b[sr]k_live_[0-9a-zA-Z]{24,99}\\b", "kind": "api", "name": "Stripe" },
-    { "pattern": "\\bsk-ant-[A-Za-z0-9_-]{24,}", "kind": "api", "name": "Anthropic" },
-    { "pattern": "\\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}", "kind": "api", "name": "OpenAI" },
-    { "pattern": "\\bsk-[A-Za-z0-9]{48}\\b", "kind": "api", "name": "OpenAI" },
-    { "pattern": "\\bglpat-[0-9A-Za-z_-]{20,}\\b", "kind": "api", "name": "GitLab" },
-    { "pattern": "\\bnpm_[0-9A-Za-z]{36}\\b", "kind": "api", "name": "npm" },
-    { "pattern": "\\bpypi-AgEIcHlwaS[A-Za-z0-9_-]{50,}", "kind": "api", "name": "PyPI" },
-    { "pattern": "\\bhf_[A-Za-z0-9]{34,}\\b", "kind": "api", "name": "Hugging Face" },
-    { "pattern": "\\bdop_v1_[0-9a-f]{64}\\b", "kind": "api", "name": "DigitalOcean" },
-    { "pattern": "\\b(?:sq0atp-|sq0csp-|EAAA)[A-Za-z0-9_-]{22,}", "kind": "api", "name": "Square" },
-    { "pattern": "\\b\\d{8,10}:[A-Za-z0-9_-]{35}\\b", "kind": "api", "name": "Telegram (bot)" },
-    { "pattern": "\\bmd-[A-Za-z0-9_-]{22}\\b", "kind": "mail", "name": "Mandrill" }
+    }
   ]
 }

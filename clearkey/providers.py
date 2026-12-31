@@ -64,22 +64,6 @@ BUILTIN_FORMATS = [
     (r"\bSK[0-9a-f]{32}\b", "sms", "Twilio"),
     (r"\bAC[0-9a-f]{32}[\"']\s*,\s*[\"'][0-9a-f]{32}[\"']", "sms", "Twilio"),
     (r"\bKEY[0-9A-F]{32}_\w{20,}", "sms", "Telnyx"),
-    # Clés d'API à format fixe (très fuitées) — détection « high », motifs ancrés.
-    (r"\bAIza[0-9A-Za-z_\-]{35}\b", "api", "Google API"),
-    (r"\bxox[baprse]-[0-9A-Za-z-]{10,48}\b", "api", "Slack"),
-    (r"https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[A-Za-z0-9]{20,}", "api", "Slack (webhook)"),
-    (r"\b[sr]k_live_[0-9a-zA-Z]{24,99}\b", "api", "Stripe"),
-    (r"\bsk-ant-[A-Za-z0-9_-]{24,}", "api", "Anthropic"),
-    (r"\bsk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}", "api", "OpenAI"),
-    (r"\bsk-[A-Za-z0-9]{48}\b", "api", "OpenAI"),
-    (r"\bglpat-[0-9A-Za-z_-]{20,}\b", "api", "GitLab"),
-    (r"\bnpm_[0-9A-Za-z]{36}\b", "api", "npm"),
-    (r"\bpypi-AgEIcHlwaS[A-Za-z0-9_-]{50,}", "api", "PyPI"),
-    (r"\bhf_[A-Za-z0-9]{34,}\b", "api", "Hugging Face"),
-    (r"\bdop_v1_[0-9a-f]{64}\b", "api", "DigitalOcean"),
-    (r"\b(?:sq0atp-|sq0csp-|EAAA)[A-Za-z0-9_-]{22,}", "api", "Square"),
-    (r"\b\d{8,10}:[A-Za-z0-9_-]{35}\b", "api", "Telegram (bot)"),
-    (r"\bmd-[A-Za-z0-9_-]{22}\b", "mail", "Mandrill"),
 ]
 
 _DATA = Path(__file__).parent / "data" / "providers.json"
