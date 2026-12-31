@@ -5,6 +5,7 @@ texte : les détecteurs les trouvent sans extraction dédiée.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -34,6 +35,7 @@ def _crawl(ctx: Ctx):
     host = host_of(home.url)
     pages = [(home.url, home.body)]
     scripts, seen, errors = [], {home.url}, []
+    body_seen = {hashlib.sha1(home.body).digest()}   # corps déjà retenus (anti-répétition)
     queue = []
 
     def harvest(page_url, body, depth):
@@ -63,6 +65,10 @@ def _crawl(ctx: Ctx):
             # pas un vrai contenu distinct — on ne la scanne pas.
             if ctx.soft404 is not None and ctx.soft404.matches(r.body):
                 continue
+            h = hashlib.sha1(r.body).digest()
+            if h in body_seen:                  # corps identique déjà retenu (page répétée)
+                continue
+            body_seen.add(h)
             pages.append((url, r.body))
             harvest(r.url, r.body, depth)
     return pages, scripts[:MAX_SCRIPTS], errors
