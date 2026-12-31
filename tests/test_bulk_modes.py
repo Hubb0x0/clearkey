@@ -8,6 +8,10 @@ SECRET = "SG.AbCdEfGh12345678.ZzYyXxWw0011223344556677889900aabbCCddEE"
 
 
 def _route(url, method):
+    # Chemins bidons de la calibration soft-404 : un vrai serveur renvoie 404
+    # (sinon l'hôte serait, à juste titre, vu comme un catch-all).
+    if "clearkey" in url:
+        return FakeResp(status=404, body=b"not found", url=url)
     # chaque page porte un secret SendGrid dans un petit JSON
     body = b'{"SENDGRID_API_KEY":"' + SECRET.encode() + b'"}'
     return FakeResp(body=body, ctype="application/json", url=url)
@@ -33,9 +37,9 @@ def test_scan_pages_threads_fetches_each_once_no_crawl():
     urls = ["http://a.com/1", "http://a.com/2", "http://b.org/x"]
     opts = Options(workers=4)
     findings, errors, _ = bulk.scan_pages(urls, opts, reveal=[], client_factory=lambda: client)
-    # exactement 3 fetches (une par URL), aucun chemin deviné en plus
-    # (ordre indépendant : les hôtes sont traités en parallèle)
-    assert sorted(u for u, _m in client.calls) == sorted(urls)
+    # exactement 3 fetches de pages (une par URL), aucun chemin deviné en plus
+    # (ordre indépendant ; hors sondes de calibration soft-404)
+    assert sorted(u for u, _m in client.calls if "clearkey" not in u) == sorted(urls)
     assert any(f.rule == "SMTP_CREDENTIAL" for f in findings)
     # aucune valeur de secret dans les findings
     assert all(SECRET not in f.title and SECRET not in f.source for f in findings)
@@ -59,8 +63,8 @@ def test_scan_pages_async_same_results_as_threads():
     f_thr, _, _ = bulk.scan_pages(urls, Options(workers=4), reveal=[], client_factory=lambda: c1)
     f_asy, _, _ = bulk.scan_pages_async(urls, Options(workers=4), reveal=[], client_factory=lambda: c2)
     assert {f.rule for f in f_thr} == {f.rule for f in f_asy}
-    # chaque URL fetchée une fois (ordre indépendant : hôtes en parallèle)
-    assert sorted(u for u, _m in c2.calls) == sorted(urls)
+    # chaque URL fetchée une fois (hors sondes de calibration ; hôtes en parallèle)
+    assert sorted(u for u, _m in c2.calls if "clearkey" not in u) == sorted(urls)
 
 
 # --- auto-dimensionnement des workers (optimisation du temps) ----------------

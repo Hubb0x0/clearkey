@@ -32,7 +32,8 @@ from concurrent.futures import ThreadPoolExecutor
 _FLUSH_EVERY = 300
 
 from . import detect, validate
-from .http import FetchError, Http, host_of, normalize
+from .calibrate import calibrate
+from .http import FetchError, Http, host_of, normalize, root_of
 from .model import dedupe
 from .sources import Blob
 
@@ -81,14 +82,20 @@ def _bare_for(url: str, ctype: str) -> bool:
     return False
 
 
-def _scan_page(client: Http, url: str, reveal):
-    """Récupère UNE page et la détecte (aucun crawl). (findings, errors)."""
+def _scan_page(client: Http, url: str, reveal, soft=None):
+    """Récupère UNE page et la détecte (aucun crawl). (findings, errors).
+
+    `soft` : signature soft-404 de l'hôte (voir calibrate). Si la page n'est que
+    la page passe-partout renvoyée pour tout chemin, on ne la scanne pas —
+    sinon le même contenu générique produit un faux positif sur chaque URL."""
     try:
         r = client.fetch(url, follow=True)
     except FetchError as e:
         return [], [f"{url} : {e}"]
     if not r.body:
         return [], []
+    if soft is not None and soft.matches(r.body):
+        return [], []                       # page passe-partout (catch-all) : rien de réel
     blob = Blob(url, r.body.decode("utf-8", "replace"), _bare_for(url, r.ctype))
     return detect.scan_blob(blob, reveal), []
 
@@ -126,19 +133,19 @@ class _Throttle:
         self.delay = 0.0
 
 
-def _scan_page_resilient(client, url, reveal, thr, progress=None, host=""):
+def _scan_page_resilient(client, url, reveal, thr, progress=None, host="", soft=None):
     """_scan_page + backoff adaptatif par hôte : si l'hôte COUPE la connexion
     (WAF/anti-flood), on attend puis on retente la même URL, et on ralentit cet
     hôte pour la suite. Les hôtes qui répondent bien ne sont jamais ralentis."""
     if thr.delay:
         time.sleep(thr.delay)
-    f, e = _scan_page(client, url, reveal)
+    f, e = _scan_page(client, url, reveal, soft)
     if not _looks_reset(e):
         return f, e
     _emit(progress, "throttle", host=host, url=url)
     for pause in _RESET_BACKOFF:
         time.sleep(pause)
-        f, e = _scan_page(client, url, reveal)
+        f, e = _scan_page(client, url, reveal, soft)
         if not _looks_reset(e):
             thr.delay = max(thr.delay, 0.8)        # reste prudent sur la suite de l'hôte
             return f, e
@@ -146,7 +153,7 @@ def _scan_page_resilient(client, url, reveal, thr, progress=None, host=""):
     return f, e
 
 
-def _host_enrich(cli, first_url, opts, reveal):
+def _host_enrich(cli, first_url, opts, reveal, soft=None):
     """En mode --pages, rapatrie la puissance du scan profond UNE fois par hôte,
     en réutilisant les collecteurs existants (tout en lecture seule) :
 
@@ -175,7 +182,7 @@ def _host_enrich(cli, first_url, opts, reveal):
     # n'est pas None → il reste sondé normalement.
     if home is None:
         return [], [f"{host_of(url)} : racine injoignable — enrichissement ignoré (hôte probablement mort)"]
-    ctx = Ctx(root=root, base_url=url, home=home, client=cli,
+    ctx = Ctx(root=root, base_url=url, home=home, client=cli, soft404=soft,
               deep=False, max_pages=opts.max_pages, max_snapshots=opts.max_snapshots,
               mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets,
               bucket_aggressive=opts.bucket_aggressive,
@@ -238,10 +245,13 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
     def do_host(host, pages):
         cli = make()
         thr = _Throttle()
+        # 1×/hôte : page passe-partout soft-404, pour écarter les URL qui ne font
+        # que la répéter (sinon un faux positif par URL devinée).
+        soft = calibrate(cli, root_of(pages[0])) if pages else None
         e_all, found = [], 0
         _emit(progress, "host_start", host=host, pages=len(pages))
         for k, url in enumerate(pages, 1):
-            f, e = _scan_page_resilient(cli, url, reveal, thr, progress, host)
+            f, e = _scan_page_resilient(cli, url, reveal, thr, progress, host, soft)
             if f:
                 with lock:
                     findings.extend(f)
@@ -253,7 +263,7 @@ def scan_pages(urls, opts, reveal=None, progress=None, client_factory=None, chec
                 _flush()                      # rapport partiel EN COURS d'hôte
         if _enrich_enabled(opts) and pages:   # 1×/hôte : assets + chemins sensibles
             _emit(progress, "host_extra", host=host)
-            xf, xe = _host_enrich(cli, pages[0], opts, reveal)
+            xf, xe = _host_enrich(cli, pages[0], opts, reveal, soft)
             if xf:
                 with lock:
                     findings.extend(xf)
@@ -296,11 +306,13 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
         async with sem:                       # plafond global d'hôtes concurrents
             cli = make()
             thr = _Throttle()
+            soft = await asyncio.to_thread(
+                calibrate, cli, root_of(pages[0])) if pages else None
             found = 0
             _emit(progress, "host_start", host=host, pages=len(pages))
             for k, url in enumerate(pages, 1):
                 f, e = await asyncio.to_thread(
-                    _scan_page_resilient, cli, url, reveal, thr, progress, host)
+                    _scan_page_resilient, cli, url, reveal, thr, progress, host, soft)
                 findings.extend(f)
                 errors.extend(e)
                 found += len(f)
@@ -315,7 +327,7 @@ def scan_pages_async(urls, opts, reveal=None, progress=None, client_factory=None
                         pass
             if _enrich_enabled(opts) and pages:   # 1×/hôte : assets + chemins sensibles
                 _emit(progress, "host_extra", host=host)
-                xf, xe = await asyncio.to_thread(_host_enrich, cli, pages[0], opts, reveal)
+                xf, xe = await asyncio.to_thread(_host_enrich, cli, pages[0], opts, reveal, soft)
                 findings.extend(xf)
                 errors.extend(xe)
                 found += len(xf)

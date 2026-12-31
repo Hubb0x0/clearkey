@@ -59,6 +59,10 @@ def _crawl(ctx: Ctx):
             errors.append(f"{url} : {e}")
             continue
         if "html" in r.ctype.lower():
+            # Page passe-partout (soft-404) : même contenu que pour tout chemin,
+            # pas un vrai contenu distinct — on ne la scanne pas.
+            if ctx.soft404 is not None and ctx.soft404.matches(r.body):
+                continue
             pages.append((url, r.body))
             harvest(r.url, r.body, depth)
     return pages, scripts[:MAX_SCRIPTS], errors

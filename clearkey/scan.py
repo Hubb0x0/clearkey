@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 from . import detect, validate
+from .calibrate import calibrate
 from .http import FetchError, Http, host_of, normalize, root_of
 from .model import Finding, dedupe
 from .sources import (Ctx, archive, buckets, endpoints, exposure, files,
@@ -78,7 +79,10 @@ def scan_url(base_url: str, client, opts: Options,
     except FetchError as e:
         home = None
         errors.append(f"{url} : page d'accueil injoignable ({e})")
-    ctx = Ctx(root=root, base_url=url, home=home, client=cli,
+    # Calibration soft-404 : si l'hôte répond 200 à un chemin bidon, on retient sa
+    # page passe-partout pour écarter ensuite les pages qui ne font que la répéter.
+    soft = calibrate(cli, root) if home is not None else None
+    ctx = Ctx(root=root, base_url=url, home=home, client=cli, soft404=soft,
               deep=opts.deep, max_pages=opts.max_pages, max_snapshots=opts.max_snapshots,
               mutations=opts.mutations, do_wayback=opts.do_wayback, do_buckets=opts.do_buckets,
               bucket_aggressive=opts.bucket_aggressive,

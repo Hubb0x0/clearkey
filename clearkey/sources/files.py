@@ -242,6 +242,10 @@ def collect(ctx: Ctx):
             continue
         if r.status != 200 or not r.body:
             continue
+        # Hôte catch-all calibré : ce chemin ne fait que renvoyer la page passe-
+        # partout (même contenu que pour un chemin bidon) → pas un fichier exposé.
+        if getattr(ctx, "soft404", None) is not None and ctx.soft404.matches(r.body):
+            continue
         # Soft-404 / SPA : un site qui renvoie 200 + la page d'app pour TOUT chemin
         # ne doit pas faire passer l'accueil pour un fichier exposé. Un .env/.json/
         # .yml/clé n'est jamais du HTML.
