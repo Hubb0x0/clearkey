@@ -19,6 +19,11 @@ from .model import ClearkeyError
 UA = "clearkey/0.1 (audit de secrets, lecture seule)"
 BODY_CAP = 2_000_000
 SCRIPT_CAP = 1_000_000
+# Coupe-circuit : après autant d'échecs de connexion CONSÉCUTIFS sur un même hôte,
+# on le déclare injoignable et on cesse de le sonder. Sans ça, un hôte qui droppe
+# le SYN fait repayer un timeout de connexion à CHACUN des centaines de chemins
+# devinés (--thorough) → un seul hôte mort gèle le scan pendant des heures.
+_DEAD_AFTER = 3
 
 
 class FetchError(Exception):
@@ -60,6 +65,8 @@ class Http:
         self._observer = observer   # callable(resp) appelé à chaque réponse (carte de recon)
         self._ctx = context or ssl.create_default_context()
         self._conns: dict = {}                      # (scheme, host, port) -> connexion
+        self._failstreak: dict = {}                 # hôte -> échecs de connexion consécutifs
+        self._dead: set = set()                     # hôtes court-circuités (injoignables)
         self._proxied = bool(urllib.request.getproxies())
         proxy = urllib.request.ProxyHandler()
         https = urllib.request.HTTPSHandler(context=context) if context \
@@ -71,6 +78,7 @@ class Http:
     def _conn_for(self, scheme, host, port):
         key = (scheme, host, port)
         c = self._conns.get(key)
+        reused = c is not None                      # connexion déjà ouverte (keep-alive)
         if c is None:
             if scheme == "https":
                 c = http.client.HTTPSConnection(host, port or 443,
@@ -78,7 +86,7 @@ class Http:
             else:
                 c = http.client.HTTPConnection(host, port or 80, timeout=self.timeout)
             self._conns[key] = c
-        return c
+        return c, reused
 
     def _drop(self, scheme, host, port):
         c = self._conns.pop((scheme, host, port), None)
@@ -96,7 +104,7 @@ class Http:
         h.update(headers or {})
         status = body = respheaders = loc = None
         for attempt in (1, 2):                      # une connexion réutilisée peut être morte
-            conn = self._conn_for(scheme, host, port)
+            conn, reused = self._conn_for(scheme, host, port)
             try:
                 conn.request(method, path, body=data, headers=h)
                 r = conn.getresponse()
@@ -109,7 +117,11 @@ class Http:
                 break
             except (http.client.HTTPException, ssl.SSLError, OSError) as e:
                 self._drop(scheme, host, port)
-                if attempt == 2:
+                # On ne réessaie QUE si la connexion réutilisée (keep-alive) était
+                # peut-être morte côté serveur. Un échec sur une connexion NEUVE
+                # (hôte qui ne répond pas au connect) ne se réessaie pas : repayer
+                # un timeout de connexion entier ne sert à rien.
+                if attempt == 2 or not reused:
                     raise FetchError(str(e))
         if follow and status in (301, 302, 303, 307, 308) and loc and redirects > 0:
             nxt = urljoin(url, loc)
@@ -136,17 +148,34 @@ class Http:
 
     def fetch(self, url: str, method: str = "GET", follow: bool = True,
               headers: dict | None = None, data: bytes | None = None) -> Resp:
+        try:
+            host = urlsplit(url).hostname or ""
+        except ValueError:
+            host = ""
+        # Coupe-circuit : hôte déjà constaté injoignable (échecs de connexion en
+        # série) → on échoue tout de suite, sans retenter une connexion. Évite qu'un
+        # seul hôte mort fasse repayer un timeout à chaque chemin deviné restant.
+        if host in self._dead:
+            raise FetchError("hôte court-circuité (injoignable : échecs de connexion répétés)")
         if self.delay:
             time.sleep(self.delay)
-        if self._proxied:                           # proxy configuré : voie urllib
-            resp = self._fetch_urllib(url, method, follow, headers, data)
-        else:
-            try:
-                resp = self._fetch_keepalive(url, method, follow, headers, data)
-            except FetchError:
-                raise
-            except Exception as e:                  # garde-fou : jamais casser un scan
-                raise FetchError(str(e))
+        try:
+            if self._proxied:                       # proxy configuré : voie urllib
+                resp = self._fetch_urllib(url, method, follow, headers, data)
+            else:
+                try:
+                    resp = self._fetch_keepalive(url, method, follow, headers, data)
+                except FetchError:
+                    raise
+                except Exception as e:              # garde-fou : jamais casser un scan
+                    raise FetchError(str(e))
+        except FetchError:
+            n = self._failstreak.get(host, 0) + 1
+            self._failstreak[host] = n
+            if n >= _DEAD_AFTER:
+                self._dead.add(host)                # hôte déclaré injoignable
+            raise
+        self._failstreak.pop(host, None)            # succès : la série d'échecs repart de zéro
         if self._observer is not None:              # carte de recon : enregistre la réponse
             try:
                 self._observer(resp)
