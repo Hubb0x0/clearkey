@@ -115,6 +115,13 @@ def scan_url(base_url: str, client, opts: Options,
             continue
         got = list(f)
         for blob in blobs:
+            # Garde-fou CENTRAL : sur un hôte catch-all (soft-404 à 200), une page
+            # passe-partout qui aurait échappé à un collecteur ne doit jamais être
+            # scannée pour des secrets — sinon le nonce/contenu répété de l'accueil
+            # produit le même « secret » sur chaque chemin deviné (faux positifs en
+            # série). Inactif quand l'hôte fait de vrais 404 (soft is None).
+            if soft is not None and soft.matches(blob.text.encode("utf-8", "replace")):
+                continue
             got += detect.scan_blob(blob, reveal)
         findings += got
         errors += e

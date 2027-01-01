@@ -39,6 +39,15 @@ _MINIFIED_KEY = re.compile(r"(?i)^[a-z$_]\.(?:password|passwd|pwd|token|secret|a
 # Attribut HTML data-* (data-token, data-csrf, data-api-key…) : du balisage front,
 # pas un secret de config. Une VRAIE clé serait prise par son format en amont.
 _DATA_ATTR = re.compile(r"(?i)^data-[\w-]+$")
+# Jeton/nonce CSRF PUBLIC par conception, qui TOURNE à chaque requête : _wpnonce
+# WordPress, fallbackToken de Contact Form 7, rest/ajax nonce. Embarqué dans
+# chaque page livrée au navigateur — jamais un identifiant. On l'ignore.
+_NONCE_KEY = re.compile(
+    r"(?i)(?:^|[._-])(?:fallback_?token|_?wp_?nonce|rest_?nonce|ajax_?nonce|csrf_?token|xsrf_?token|nonce)$")
+# Nom d'utilisateur « *_public » dans une URL de service (InstantSearch, ES public,
+# clé de recherche front) : clé de LECTURE publique embarquée exprès, pas un mot de
+# passe privé → faible gravité. « republic » etc. ne matchent pas (séparateur exigé).
+_PUBLIC_USER = re.compile(r"(?i)(?:^|[._-])public$")
 # Valeurs qui ne sont que des LIBELLÉS d'interface, pas des secrets (champs de
 # formulaire minifiés, ex. {"singleauth_password":"Password"} dans du JS Citrix).
 _UI_LABELS = {"username", "userid", "login", "logon", "signin", "submit",
@@ -100,7 +109,7 @@ def _vendor_base(key: str):
         return None
     return _VENDOR_NICE.get(low, base)
 _CALL = re.compile(r"""\.login\(\s*["'][^"']+["']\s*,\s*["'](?P<pw>[^"']{4,})["']""")
-_URL = re.compile(r"\b(?P<scheme>[a-z][a-z0-9+.-]*)://[^\s:/@\"']*:(?P<pw>[^\s/@\"']+)@", re.I)
+_URL = re.compile(r"\b(?P<scheme>[a-z][a-z0-9+.-]*)://(?P<user>[^\s:/@\"']*):(?P<pw>[^\s/@\"']+)@", re.I)
 
 # Bases de données : schéma d'URL de connexion → moteur.
 _DB_SCHEMES = {
@@ -258,6 +267,10 @@ def _match(lines: list[str], i: int, bare: bool):
         # Attribut HTML data-* : balisage front, jamais un identifiant de config.
         if _DATA_ATTR.match(m["key"]):
             continue
+        # Nonce/jeton CSRF public (WordPress, Contact Form 7…) : tourne à chaque
+        # requête, public par conception — jamais un secret. On l'ignore.
+        if _NONCE_KEY.search(m["key"]):
+            continue
         # Valeur = simple libellé de champ (« Password », « Username ») : pas un secret.
         if value and _is_label_value(m["key"], value):
             continue
@@ -310,6 +323,12 @@ def _match(lines: list[str], i: int, bare: bool):
         if scheme in _DB_SCHEMES:
             r, t, p = _named(("db", _DB_SCHEMES[scheme]), f"URL de connexion {scheme}://…")
             return r, t, "high", p
+        # Utilisateur « *_public » : clé de lecture publique embarquée dans le front
+        # (InstantSearch/ES public…), pas un mot de passe privé → faible gravité.
+        if _PUBLIC_USER.search(m["user"] or ""):
+            return ("PUBLIC_CLIENT_TOKEN",
+                    "Clé publique dans une URL (utilisateur « *_public », lecture seule)",
+                    "low", "")
         return "PLAINTEXT_CREDENTIAL", "Mot de passe en clair dans une URL", "medium", ""
     # Variable à préfixe public baqué au build (livrée au navigateur).
     m = _PUBLIC_PREFIX.search(line)

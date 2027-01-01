@@ -27,6 +27,8 @@ CASES = [
     ("placeholder",   'API_KEY=your-api-key-here',                            True,  "clean"),
     ("example_val",   'SMTP_PASSWORD="changeme"',                             True,  "clean"),
     ("weather_temp",  'const temperature = 21.4; // weather widget',          False, "clean"),
+    ("wpcf7_nonce",   'var wpcf7={"fallbackToken":"NHwxNzk4ODEz.abcDEF123456","formId":4};', False, "clean"),
+    ("wp_nonce",      '{"_wpnonce":"a1b2c3d4e5f6a7b8"}',                       False, "clean"),
 ]
 
 

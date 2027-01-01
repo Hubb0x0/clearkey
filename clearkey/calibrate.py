@@ -22,11 +22,20 @@ _PROBES = ("/clearkey_nope_7xq2k9z4w1b", "/clearkey-missing-a1b2c3d4e5.html")
 # On neutralise chiffres, longs hexs et le jeton de sonde pour que deux pages du
 # même gabarit (seul le chemin varie) donnent la même signature.
 _NORM = re.compile(rb"[0-9a-f]{8,}|\d+|clearkey[-_][a-z0-9]+", re.I)
+# Jeton/nonce/hash qui TOURNE à chaque requête (CSRF, nonce WPCF7, cache-buster,
+# JWT…) : long (>=16) et alphanumérique MIXTE (au moins une lettre ET un chiffre).
+# Sans ça, un nonce base64 comme « NHwxNzk4… » survit et deux rendus de la MÊME
+# page passe-partout ont des signatures différentes → le soft-404 ne matche plus
+# et chaque page devinée est scannée (faux positifs en série). On l'enlève AVANT
+# le reste. Un mot pur ou un segment de chemin (sans chiffre) n'est pas touché.
+_TOKEN = re.compile(rb"(?=[a-z0-9]*[a-z])(?=[a-z0-9]*[0-9])[a-z0-9]{16,}")
 _CAP = 200_000
 
 
 def _norm(body: bytes) -> bytes:
-    n = _NORM.sub(b"", body[:_CAP].lower())
+    n = body[:_CAP].lower()
+    n = _TOKEN.sub(b"", n)                 # jetons/nonces/hash mixtes qui tournent
+    n = _NORM.sub(b"", n)                  # hex, chiffres, jeton de sonde
     return b" ".join(n.split())
 
 
